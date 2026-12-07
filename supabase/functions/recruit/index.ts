@@ -129,12 +129,12 @@ async function checkIntegrations() {
   else {
     const h = { Authorization: `Bot ${T}` };
     try {
-      const me = await fetch(`${API}/users/@me`, { headers: h });
+      const me = await fetch(`${API}/users/@me`, { headers: h, signal: AbortSignal.timeout(8000) });
       if (!me.ok) out.push({ name: "Discord-бот", ok: false, detail: `Токен отклонён (HTTP ${me.status})` });
       else {
         const bot = await me.json();
         out.push({ name: "Discord-бот", ok: true, detail: `Авторизован как ${bot.username}` });
-        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h })]);
+        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h, signal: AbortSignal.timeout(8000) }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h, signal: AbortSignal.timeout(8000) })]);
         if (!roles.ok || !bm.ok) out.push({ name: "Роль EVU и иерархия", ok: false, detail: "Бот не состоит на сервере или нет доступа к ролям" });
         else {
           const rl = await roles.json() as { id: string; position: number; name: string }[], mem = await bm.json() as { roles: string[] };
@@ -490,11 +490,28 @@ async function readJsonBody(req: Request, maxBytes: number): Promise<{ body: Row
   return { body: parsed as Row, byteLength: total };
 }
 
+// Best-effort per-isolate throttling. Durable/global limits should additionally be enforced at the database/API gateway.
+const requestWindows = new Map<string, { startedAt: number; count: number }>();
+function rateLimited(key: string, limit = 120, windowMs = 60_000): boolean {
+  const now = Date.now();
+  if (requestWindows.size > 5000) {
+    for (const [k, v] of requestWindows) if (now - v.startedAt >= windowMs) requestWindows.delete(k);
+  }
+  const current = requestWindows.get(key);
+  if (!current || now - current.startedAt >= windowMs) {
+    requestWindows.set(key, { startedAt: now, count: 1 });
+    return false;
+  }
+  current.count++;
+  return current.count > limit;
+}
+
 async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") return json({ error: "method", message: "Метод не поддерживается." }, 405);
   try {
     const u = await authUser(req);
     if (!u) return json({ error: "unauthorized", message: "Требуется вход через Discord." }, 401);
+    if (rateLimited(u.id)) return json({ error: "rate_limited", message: "Слишком много запросов. Подождите минуту." }, 429);
     const { body, byteLength } = await readJsonBody(req, 256 * 1024);
     const act = String(body.action ?? "");
     if (act === "status" || act === "submit") {
