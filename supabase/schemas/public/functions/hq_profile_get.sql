@@ -41,10 +41,18 @@ begin
            or (not selfv and not staff and e.kind in ('join','promotion','demotion','medal','note') and not e.revoked));
   end if;
 
-  if selfv or me.role in ('admin','director') then
-    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi from hq_violations v
+  -- A member may view only violations explicitly linked to their profile.
+  -- Roblox names supplied during claim are not proof of account ownership.
+  if selfv then
+    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
+    from hq_violations v where v.profile_id = t.id;
+  elsif me.role in ('admin','director') then
+    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
+    from hq_violations v
     where v.profile_id = t.id or (t.roblox <> '' and lower(v.roblox) = lower(t.roblox));
-  else vi := '[]'::jsonb; end if;
+  else
+    vi := '[]'::jsonb;
+  end if;
 
   return jsonb_build_object('ok', true, 'profile', prof, 'events', ev, 'violations', vi,
     'can', jsonb_build_object(
