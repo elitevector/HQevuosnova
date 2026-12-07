@@ -36,7 +36,50 @@ begin
   where i.user_id = uid and i.provider = 'discord'
   order by i.created_at desc
   limit 1;
-  if coalesce(did, '') = '' then
+  if coalesce(did, '') !~ '^[0-9]{5,25}
+
+  insert into hq_profiles (user_id, discord_id, discord_name, name, roblox, role, unit, rank_id, avatar_kind, avatar_id, code_id)
+  values (uid, did, dn, nm, rb, c.role, case when c.role = 'admin' then '' else c.unit end,
+          case when c.role = 'admin' then null else c.rank_id end,
+          case when c.avatar_id is null then 'none' else 'preset' end, c.avatar_id, c.id)
+  returning id into pid;
+
+  insert into hq_events (profile_id, kind, title, body, issued_by_name)
+  values (pid, 'join', 'Вступление в штаб', coalesce((select 'Звание: ' || r.name from hq_ranks r where r.id = c.rank_id), ''), 'Код доступа');
+  if c.role <> 'admin' then
+    foreach mid in array c.medal_ids loop
+      select * into m from hq_medals where id = mid;
+      if m.id is not null then
+        insert into hq_events (profile_id, kind, title, body, medal_id, issued_by_name) values (pid, 'medal', m.name, 'Выдана при вступлении.', m.id, 'Код доступа');
+      end if;
+    end loop;
+    if c.punish_id is not null then
+      select * into pt from hq_punish_types where id = c.punish_id;
+      if pt.id is not null then
+        insert into hq_events (profile_id, kind, title, body, punish_id, severity, expires_at, issued_by_name)
+        values (pid, 'punishment', pt.name, c.punish_text, pt.id, pt.severity, case when pt.days is null then null else now() + make_interval(days => pt.days) end, 'Код доступа');
+      end if;
+    end if;
+    if c.start_note <> '' then
+      insert into hq_events (profile_id, kind, title, body, issued_by_name) values (pid, 'note', 'Запись при вступлении', c.start_note, 'Код доступа');
+    end if;
+  end if;
+  update hq_codes set uses = uses + 1, last_used_at = now() where id = c.id;
+  insert into hq_attempts(user_id, ok) values (uid, true);
+  perform hq_logw(nm, 'claim', c.code, jsonb_build_object('profile', pid, 'role', c.role));
+  return jsonb_build_object('ok', true, 'profile_id', pid);
+end $function$;
+
+GRANT EXECUTE ON FUNCTION "public"."hq_claim"(jsonb) TO "authenticated";
+
+GRANT EXECUTE ON FUNCTION "public"."hq_claim"(jsonb) TO "service_role";
+
+REVOKE ALL ON FUNCTION "public"."hq_claim"(jsonb) FROM "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."hq_claim"(jsonb) TO "postgres";
+
+REVOKE ALL ON FUNCTION "public"."hq_claim"(jsonb) FROM PUBLIC, "anon";
+ then
     return hq_err('discord_identity_missing','Не удалось подтвердить Discord-аккаунт. Перезайди через Discord.');
   end if;
 
