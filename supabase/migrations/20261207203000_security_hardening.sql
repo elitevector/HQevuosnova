@@ -2,6 +2,13 @@
 -- This migration updates the live database only when explicitly applied.
 
 -- Use the Supabase-managed Discord identity, never user-editable user_metadata.
+-- Make the per-user rolling lockout query index-backed and bound old attempt history.
+CREATE INDEX IF NOT EXISTS "hq_attempts_failed_user_at_idx"
+  ON "public"."hq_attempts" USING btree ("user_id", "at" DESC)
+  WHERE (NOT "ok");
+CREATE INDEX IF NOT EXISTS "hq_attempts_cleanup_at_idx"
+  ON "public"."hq_attempts" USING btree ("at");
+
 CREATE OR REPLACE FUNCTION public.hq_claim (
   p jsonb DEFAULT '{}'::jsonb
 )
@@ -15,6 +22,14 @@ begin
   if uid is null then return hq_err('unauthorized','Требуется вход через Discord.'); end if;
   -- Serialize claims per authenticated user to prevent parallel attempts bypassing the limit or double-claiming.
   perform pg_advisory_xact_lock(hashtextextended(uid::text, 0));
+  -- Keep the attempt table bounded without deleting recent lockout evidence.
+  delete from hq_attempts
+  where id in (
+    select id from hq_attempts
+    where at < now() - interval '24 hours'
+    order by at
+    limit 500
+  );
   if exists (select 1 from hq_profiles where user_id = uid) then return hq_err('has_profile','У тебя уже есть личное дело.'); end if;
   if (select count(*) from hq_attempts where user_id = uid and not ok and at > now() - interval '15 minutes') >= 5 then
     return hq_err('locked','Слишком много неверных кодов. Подожди 15 минут.');
