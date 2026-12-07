@@ -92,9 +92,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT EXECUTE ON
 ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLES TO "service_role";
 
 
--- Event-trigger functions are invoked by PostgreSQL's event trigger machinery,
--- not through PostgREST RPC. Remove unnecessary client EXECUTE grants.
-REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
  then
     return hq_err('discord_identity_missing','Не удалось подтвердить Discord-аккаунт. Перезайди через Discord.');
   end if;
