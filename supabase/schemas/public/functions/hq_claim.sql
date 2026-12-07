@@ -36,7 +36,7 @@ begin
   where i.user_id = uid and i.provider = 'discord'
   order by i.created_at desc
   limit 1;
-  if coalesce(did, '') !~ '^[0-9]{5,25}
+  if coalesce(did, '') !~ '^[0-9]{5,25}$' then
 
   insert into hq_profiles (user_id, discord_id, discord_name, name, roblox, role, unit, rank_id, avatar_kind, avatar_id, code_id)
   values (uid, did, dn, nm, rb, c.role, case when c.role = 'admin' then '' else c.unit end,
