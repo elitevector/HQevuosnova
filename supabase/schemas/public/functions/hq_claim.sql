@@ -30,7 +30,15 @@ begin
     return hq_err('bad_roblox','Укажи ник в Roblox (от 3 символов).');
   end if;
   dn := left(coalesce(auth.jwt()->'user_metadata'->'custom_claims'->>'global_name', auth.jwt()->'user_metadata'->>'full_name', auth.jwt()->'user_metadata'->>'name', ''), 80);
-  did := left(coalesce(auth.jwt()->'user_metadata'->>'provider_id', auth.jwt()->'user_metadata'->>'sub', ''), 25);
+  -- user_metadata is user-editable; use the provider identity stored by Supabase Auth.
+  select left(i.provider_id, 25) into did
+  from auth.identities i
+  where i.user_id = uid and i.provider = 'discord'
+  order by i.created_at desc
+  limit 1;
+  if coalesce(did, '') = '' then
+    return hq_err('discord_identity_missing','Не удалось подтвердить Discord-аккаунт. Перезайди через Discord.');
+  end if;
 
   insert into hq_profiles (user_id, discord_id, discord_name, name, roblox, role, unit, rank_id, avatar_kind, avatar_id, code_id)
   values (uid, did, dn, nm, rb, c.role, case when c.role = 'admin' then '' else c.unit end,
