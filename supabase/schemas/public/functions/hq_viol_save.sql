@@ -11,7 +11,7 @@ declare me public.hq_profiles := public.hq_me(); vid uuid := nullif(p->>'id','')
         pid uuid := nullif(p->>'profile_id','')::uuid; r uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
+  if me.id is null or me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
   if length(rb) < 3 then return hq_err('bad_request','Укажи ник нарушителя в Roblox.'); end if;
   if sev not between 1 and 5 or stt not in ('open','resolved','appealed') then return hq_err('bad_request','Неверная тяжесть или статус.'); end if;
   if ev <> '' and (ev !~ '^https://[^\s]+$' or length(ev) > 500) then return hq_err('bad_request','Ссылка на доказательство должна начинаться с https://'); end if;
