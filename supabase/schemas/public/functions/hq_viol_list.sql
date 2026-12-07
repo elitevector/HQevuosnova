@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_viol_list (
 declare me public.hq_profiles := public.hq_me(); q text := lower(btrim(coalesce(p->>'q','')));
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
+  if me.id is null or me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
   return jsonb_build_object('ok', true, 'items', coalesce((
     select jsonb_agg(to_jsonb(v) order by v.created_at desc) from (
       select * from hq_violations where (nullif(p->>'status','') is null or status = p->>'status')
