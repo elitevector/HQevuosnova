@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_profile_update (
 declare me public.hq_profiles := public.hq_me(); t public.hq_profiles; pt jsonb := coalesce(p->'patch', '{}'::jsonb); nr text; nk text; ka text;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   -- Serialize all role changes with director deletions so the last-director invariant cannot race.
   if pt ? 'role' then
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('evu-hq:director-count', 0));
