@@ -51,14 +51,10 @@
   /* ---------- сессия и вызовы ---------- */
   function sget() { try { return JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) { return null; } }
   function sset(s) { if (s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY); }
-  function fromHash() {
-    if (!/access_token=|error_description=/.test(location.hash)) return false;
-    var q = new URLSearchParams(location.hash.slice(1));
-    var at = q.get("access_token");
-    if (at) sset({ access_token: at, refresh_token: q.get("refresh_token"), expires_at: Math.floor(Date.now() / 1000) + (parseInt(q.get("expires_in"), 10) || 3600) });
-    else if (q.get("error_description")) setTimeout(function () { toast("Вход не удался: " + q.get("error_description"), true); }, 300);
+  function clearLegacyOAuthFragment() {
+    if (!/access_token=|error_description=/.test(location.hash)) return;
     history.replaceState(null, "", location.pathname + location.search);
-    return !!at;
+    toast("Способ входа обновлён. Повтори вход через Discord.", true);
   }
   function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
   async function token() {
@@ -327,7 +323,7 @@
   // need: "member" (любой с делом), "staff" (админ или директор), "director"
   async function boot(need, cb) {
     await completeOAuthCallback();
-    fromHash();
+    clearLegacyOAuthFragment();
     var root = $("#root");
     if (!sget()) return gate("Вход в штаб", "Для доступа нужен вход через Discord.", true);
     root.replaceChildren(h("p", { class: "hq-load" }, "Загрузка..."));
@@ -369,5 +365,5 @@
   }
 
   window.HQ = { $: $, $$: $$, h: h, svgEl: svgEl, toast: toast, rpc: rpc, pub: pub, login: login, logout: logout, boot: boot, act: act, select: select, rankOptions: rankOptions, reloadCtx: reloadCtx,
-    avatar: avatar, avatarPicker: avatarPicker, medal: medal, genSVG: genSVG, fmt: fmt, safeUrl: safeUrl, initials: initials, ROLE: ROLE, ROLES: ROLES, STATUS: STATUS, UNITS: UNITS, GLYPHS: GLYPHS, GLYPH_RU: GLYPH_RU, VKIND: VKIND, API: API, sget: sget, fromHash: fromHash };
+    avatar: avatar, avatarPicker: avatarPicker, medal: medal, genSVG: genSVG, fmt: fmt, safeUrl: safeUrl, initials: initials, ROLE: ROLE, ROLES: ROLES, STATUS: STATUS, UNITS: UNITS, GLYPHS: GLYPHS, GLYPH_RU: GLYPH_RU, VKIND: VKIND, API: API, sget: sget };
 })();
