@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_text_save (
 declare me public.hq_profiles := public.hq_me();
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if length(coalesce(p->>'key','')) not between 1 and 100 or length(coalesce(p->>'value','')) > 5000 then return hq_err('bad_request','Слишком длинный текст.'); end if;
   if coalesce((p->>'reset')::boolean, false) then delete from evu_texts where site = 'hq' and key = p->>'key';
   else insert into evu_texts (site, key, value) values ('hq', p->>'key', coalesce(p->>'value',''))
