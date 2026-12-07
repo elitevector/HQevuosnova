@@ -4,9 +4,12 @@ CREATE OR REPLACE FUNCTION public.evu_admin_logout (
   RETURNS void
   LANGUAGE plpgsql
   SECURITY DEFINER
-  SET search_path TO 'public', 'extensions'
+  SET search_path TO 'pg_catalog'
   AS $function$
-begin delete from evu_sessions where token = t; end $function$;
+begin
+  perform public.evu_assert(t);
+  delete from public.evu_sessions where token = t;
+end $function$;
 
 GRANT EXECUTE ON FUNCTION "public"."evu_admin_logout"(text) TO PUBLIC, "anon", "authenticated";
 
