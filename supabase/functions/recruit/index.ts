@@ -29,7 +29,7 @@ const sb = createClient(supabaseUrl, serviceRoleKey, {
 });
 const corsHeaders = (origin: string | null = null) => ({
   ...(origin && allowedOrigins.has(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-api-version",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Vary": "Origin",
 });
@@ -83,7 +83,13 @@ async function notify(kind: "new" | "accepted" | "rejected" | "toggle" | "error"
         ...(admin ? { url: appId ? `${admin}#apps` : admin } : {}),
       }],
     };
-    await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) console.error("Discord webhook returned HTTP", response.status);
   } catch (e) { console.error("notify failed", e); }
 }
 
@@ -113,7 +119,9 @@ async function checkIntegrations() {
   const out: { name: string; ok: boolean; detail: string }[] = [];
   const { error } = await sb.from("settings").select("id").eq("id", 1).single();
   out.push({ name: "База данных", ok: !error, detail: error ? error.message : "Соединение установлено" });
-  if (!T || !G || !R) { out.push({ name: "Discord-бот", ok: false, detail: "Не заданы DISCORD_BOT_TOKEN / DISCORD_GUILD_ID / DISCORD_ROLE_ID" }); }
+  if (!T || !/^\d{17,20}$/.test(G) || !/^\d{17,20}$/.test(R)) {
+    out.push({ name: "Discord-бот", ok: false, detail: "Не заданы секреты или некорректны DISCORD_GUILD_ID / DISCORD_ROLE_ID" });
+  }
   else {
     const h = { Authorization: `Bot ${T}` };
     try {
@@ -202,7 +210,10 @@ async function candidate(u: AuthUser, body: Row): Promise<Response> {
     if (!st.recruitment_open) return json({ error: "closed", message: st.closed_message }, 403);
 
     // Защита: слишком молодые аккаунты Discord (время создания зашито в Discord ID). Порог: секрет MIN_ACCOUNT_DAYS, по умолчанию 7, 0 отключает.
-    const minDays = Number(env("MIN_ACCOUNT_DAYS") || "7");
+    const configuredMinDays = Number(env("MIN_ACCOUNT_DAYS") || "7");
+    const minDays = Number.isFinite(configuredMinDays)
+      ? Math.max(0, Math.min(3650, Math.floor(configuredMinDays)))
+      : 7;
     if (minDays > 0) {
       const createdMs = Number((BigInt(u.discord_id) >> 22n) + 1420070400000n);
       if (Date.now() - createdMs < minDays * 864e5) {
