@@ -419,3 +419,7 @@ enabled = true
 # Keep gateway JWT verification enabled as a first line of defense.
 [functions.recruit]
 verify_jwt = true
+
+[functions.security-monitor]
+# Browser CSP reports are unauthenticated by design; the handler validates and rate-limits every report.
+verify_jwt = false

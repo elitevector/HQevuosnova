@@ -56,6 +56,25 @@
     history.replaceState(null, "", location.pathname + location.search);
     toast("Способ входа обновлён. Повтори вход через Discord.", true);
   }
+  function securityBeacon(payload) {
+    try {
+      if (!API || !navigator.sendBeacon) return;
+      var body = new Blob([JSON.stringify(payload)], { type: "text/plain" });
+      navigator.sendBeacon(API + "/functions/v1/security-monitor", body);
+    } catch (e) {}
+  }
+  document.addEventListener("securitypolicyviolation", function (event) {
+    var directive = String(event.effectiveDirective || "");
+    if (!/^(script-src|object-src|base-uri|worker-src)/.test(directive)) return;
+    securityBeacon({
+      kind: "csp_violation",
+      directive: directive.slice(0, 80),
+      blocked_uri: String(event.blockedURI || "").slice(0, 240),
+      document_uri: location.origin + location.pathname,
+      source_file: String(event.sourceFile || "").slice(0, 240),
+      line_number: String(event.lineNumber || "").slice(0, 12)
+    });
+  });
   function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
   async function token() {
     var s = sget(); if (!s) return null;
@@ -75,7 +94,12 @@
     var r = await fetch(API + "/rest/v1/rpc/" + name, { method: "POST", headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify({ p: p || {} }) });
     var txt = await r.text(), d = null; try { d = JSON.parse(txt); } catch (e) {}
     if (r.status === 401) { sset(null); throw err("unauthorized", "Сессия закончилась. Войди снова."); }
-    if (!r.ok) throw err("server", (d && (d.message || d.hint)) || ("Ошибка сервера (" + r.status + ")"));
+    if (!r.ok) {
+      if (d && ["22P02", "42601", "PGRST100", "PGRST102", "PGRST202"].includes(String(d.code))) {
+        securityBeacon({ kind: "rpc_parse_error", rpc: String(name || "").slice(0, 80), code: String(d.code), status: String(r.status) });
+      }
+      throw err("server", (d && (d.message || d.hint)) || ("Ошибка сервера (" + r.status + ")"));
+    }
     if (d && d.ok === false) throw err(d.error, d.message);
     return d;
   }
