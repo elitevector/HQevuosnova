@@ -11,7 +11,7 @@ declare me public.hq_profiles := public.hq_me(); n int := least(20, greatest(1, 
         meds uuid[]; ex timestamptz; mx int := least(1000, greatest(1, coalesce(nullif(p->>'max_uses','')::int, 1))); out jsonb := '[]'::jsonb; pid uuid := nullif(p->>'punish_id','')::uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if rl not in ('cadet','soldier','officer','commander','director','admin') then return hq_err('bad_request','Неизвестная роль.'); end if;
   if nrn <> '' then
     insert into hq_ranks (unit, name, sort) values (un, nrn, coalesce((select max(sort) from hq_ranks where unit = un), 0) + 1) returning id into rk;
