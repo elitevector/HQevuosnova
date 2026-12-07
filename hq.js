@@ -163,7 +163,20 @@
       toast("Не удалось подготовить безопасный вход.", true);
     }
   }
-  function logout() {
+  async function logout() {
+    // Revoke only this Supabase session's refresh token; do not sign out other devices.
+    try {
+      var access = await token();
+      if (API && access) {
+        await fetch(API + "/auth/v1/logout?scope=local", {
+          method: "POST",
+          headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + access },
+          signal: AbortSignal.timeout(5000)
+        });
+      }
+    } catch (e) {
+      // Always clear the local session even when the network is unavailable.
+    }
     sset(null);
     try { sessionStorage.removeItem("evu_hq_pkce"); } catch (e) {}
     location.href = "index.html";
