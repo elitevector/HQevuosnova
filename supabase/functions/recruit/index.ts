@@ -492,18 +492,30 @@ async function readJsonBody(req: Request, maxBytes: number): Promise<{ body: Row
 
 // Best-effort per-isolate throttling. Durable/global limits should additionally be enforced at the database/API gateway.
 const requestWindows = new Map<string, { startedAt: number; count: number }>();
+const MAX_RATE_LIMIT_KEYS = 5000;
+
 function rateLimited(key: string, limit = 120, windowMs = 60_000): boolean {
   const now = Date.now();
-  if (requestWindows.size > 5000) {
-    for (const [k, v] of requestWindows) if (now - v.startedAt >= windowMs) requestWindows.delete(k);
-  }
   const current = requestWindows.get(key);
-  if (!current || now - current.startedAt >= windowMs) {
-    requestWindows.set(key, { startedAt: now, count: 1 });
-    return false;
+
+  if (current && now - current.startedAt < windowMs) {
+    current.count++;
+    return current.count > limit;
   }
-  current.count++;
-  return current.count > limit;
+
+  // Expire old keys before allocating a new one.
+  if (requestWindows.size >= MAX_RATE_LIMIT_KEYS) {
+    for (const [k, v] of requestWindows) {
+      if (now - v.startedAt >= windowMs) requestWindows.delete(k);
+    }
+  }
+
+  // Fail closed for new identities if the isolate is still at capacity.
+  // Existing identities retain their normal per-user limit above.
+  if (requestWindows.size >= MAX_RATE_LIMIT_KEYS) return true;
+
+  requestWindows.set(key, { startedAt: now, count: 1 });
+  return false;
 }
 
 async function handleRequest(req: Request): Promise<Response> {
