@@ -87,11 +87,91 @@
     var r = await fetch(API + "/rest/v1/" + path, { headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + K.SUPABASE_ANON_KEY } });
     if (!r.ok) throw new Error("HTTP " + r.status); return r.json();
   }
-  function login() {
-    if (!API) { toast("Впиши SUPABASE_URL и SUPABASE_ANON_KEY в config.js", true); return; }
-    location.href = API + "/auth/v1/authorize?provider=discord&redirect_to=" + encodeURIComponent(location.origin + location.pathname);
+  function base64url(bytes) {
+    var binary = "";
+    for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
   }
-  function logout() { sset(null); location.href = "index.html"; }
+  async function completeOAuthCallback() {
+    var params = new URLSearchParams(location.search);
+    var code = params.get("code");
+    var authError = params.get("error_description") || params.get("error");
+    if (!code && !authError) return false;
+
+    function cleanCallbackUrl() {
+      params.delete("code");
+      params.delete("error");
+      params.delete("error_description");
+      var query = params.toString();
+      history.replaceState(null, "", location.pathname + (query ? "?" + query : "") + location.hash);
+    }
+
+    if (authError) {
+      cleanCallbackUrl();
+      sessionStorage.removeItem("evu_hq_pkce");
+      toast("Вход не удался: " + authError, true);
+      return false;
+    }
+
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem("evu_hq_pkce") || "null"); } catch (e) {}
+    if (!saved || !saved.verifier || !saved.created_at || Date.now() - saved.created_at > 10 * 60 * 1000) {
+      cleanCallbackUrl();
+      sessionStorage.removeItem("evu_hq_pkce");
+      toast("Не найдена временная сессия входа. Повтори вход через Discord.", true);
+      return false;
+    }
+
+    try {
+      var response = await fetch(API + "/auth/v1/token?grant_type=pkce", {
+        method: "POST",
+        headers: { apikey: K.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ auth_code: code, code_verifier: saved.verifier })
+      });
+      var data = await response.json();
+      if (!response.ok || !data.access_token || !data.refresh_token) {
+        throw new Error((data && (data.msg || data.message || data.error_description)) || "Не удалось обменять код авторизации.");
+      }
+      sset({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_at: Math.floor(Date.now() / 1000) + (data.expires_in || 3600)
+      });
+      sessionStorage.removeItem("evu_hq_pkce");
+      cleanCallbackUrl();
+      return true;
+    } catch (e) {
+      sessionStorage.removeItem("evu_hq_pkce");
+      cleanCallbackUrl();
+      toast("Не удалось завершить безопасный вход: " + (e.message || "ошибка сети"), true);
+      return false;
+    }
+  }
+  async function login() {
+    if (!API) { toast("Впиши SUPABASE_URL и SUPABASE_ANON_KEY в config.js", true); return; }
+    if (!window.crypto || !window.crypto.subtle || !window.crypto.getRandomValues) {
+      toast("Браузер не поддерживает безопасный вход PKCE.", true); return;
+    }
+    try {
+      var random = new Uint8Array(32);
+      window.crypto.getRandomValues(random);
+      var verifier = base64url(random);
+      var digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      var challenge = base64url(new Uint8Array(digest));
+      sessionStorage.setItem("evu_hq_pkce", JSON.stringify({ verifier: verifier, created_at: Date.now() }));
+      var redirect = location.origin + location.pathname;
+      location.href = API + "/auth/v1/authorize?provider=discord&redirect_to=" + encodeURIComponent(redirect) +
+        "&code_challenge=" + encodeURIComponent(challenge) + "&code_challenge_method=s256";
+    } catch (e) {
+      try { sessionStorage.removeItem("evu_hq_pkce"); } catch (ignore) {}
+      toast("Не удалось подготовить безопасный вход.", true);
+    }
+  }
+  function logout() {
+    sset(null);
+    try { sessionStorage.removeItem("evu_hq_pkce"); } catch (e) {}
+    location.href = "index.html";
+  }
   function safeUrl(u) { try { var x = new URL(u, location.href); return x.protocol === "https:" ? x.href : ""; } catch (e) { return ""; } }
 
   /* ---------- справочники текста ---------- */
@@ -246,6 +326,7 @@
   /* ---------- запуск страницы ---------- */
   // need: "member" (любой с делом), "staff" (админ или директор), "director"
   async function boot(need, cb) {
+    await completeOAuthCallback();
     fromHash();
     var root = $("#root");
     if (!sget()) return gate("Вход в штаб", "Для доступа нужен вход через Discord.", true);
