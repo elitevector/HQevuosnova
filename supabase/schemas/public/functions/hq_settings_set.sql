@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_settings_set (
 declare me public.hq_profiles := public.hq_me();
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   update hq_settings set
     allow_upload = case when p ? 'allow_upload' then coalesce((p->>'allow_upload')::boolean, allow_upload) else allow_upload end,
     allow_url = case when p ? 'allow_url' then coalesce((p->>'allow_url')::boolean, allow_url) else allow_url end,
