@@ -33,12 +33,12 @@ begin
       update hq_profiles set avatar_kind = 'preset', avatar_id = aid, avatar_data = '', updated_at = now() where id = tgt.id;
     elsif k = 'upload' then
       d := coalesce(p->>'avatar_data','');
-      if not st.allow_upload and me.role <> 'director' then return hq_err('forbidden','Загрузка аватарок отключена.'); end if;
+      if not coalesce(st.allow_upload, false) and me.role <> 'director' then return hq_err('forbidden','Загрузка аватарок отключена.'); end if;
       if d !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$' or length(d) > 40000 then return hq_err('bad_avatar','Нужна картинка PNG, JPEG или WEBP до 30 КБ.'); end if;
       update hq_profiles set avatar_kind = 'upload', avatar_id = null, avatar_data = d, updated_at = now() where id = tgt.id;
     elsif k = 'url' then
       d := btrim(coalesce(p->>'avatar_data',''));
-      if not st.allow_url and me.role <> 'director' then return hq_err('forbidden','Аватарки по ссылке отключены.'); end if;
+      if not coalesce(st.allow_url, false) and me.role <> 'director' then return hq_err('forbidden','Аватарки по ссылке отключены.'); end if;
       if d !~ '^https://[^\s]+$' or length(d) > 500 then return hq_err('bad_avatar','Нужна ссылка https:// на картинку.'); end if;
       update hq_profiles set avatar_kind = 'url', avatar_id = null, avatar_data = d, updated_at = now() where id = tgt.id;
     else return hq_err('bad_avatar','Неизвестный тип аватарки.'); end if;
