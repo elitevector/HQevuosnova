@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_event_save (
 declare me public.hq_profiles := public.hq_me(); e jsonb := coalesce(p->'event', '{}'::jsonb); eid uuid := nullif(e->>'id','')::uuid; r uuid; kd text := e->>'kind';
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if kd not in ('join','promotion','demotion','medal','punishment','note','staff_note') then return hq_err('bad_request','Неизвестный вид записи.'); end if;
   if eid is null then
     if not exists (select 1 from hq_profiles where id = nullif(e->>'profile_id','')::uuid) then return hq_err('not_found','Личное дело не найдено.'); end if;
