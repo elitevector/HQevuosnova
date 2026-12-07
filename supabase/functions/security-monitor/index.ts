@@ -54,12 +54,29 @@ Deno.serve(async (req: Request) => {
 
   let raw = "";
   try {
-    raw = await req.text();
+    const reader = req.body?.getReader();
+    if (!reader) return new Response("Empty body", { status: 400 });
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel();
+        return new Response("Payload too large", { status: 413 });
+      }
+      chunks.push(value);
+    }
+    const joined = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      joined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    raw = new TextDecoder().decode(joined);
   } catch {
     return new Response("Invalid body", { status: 400 });
-  }
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
-    return new Response("Payload too large", { status: 413 });
   }
 
   let input: Record<string, unknown>;

@@ -66,6 +66,7 @@ DECLARE
   v_request_id bigint;
   v_should_send boolean := false;
   v_suppressed bigint := 0;
+  v_last_sent_at timestamptz;
   v_title text;
   v_description text;
   v_body jsonb;
@@ -112,25 +113,23 @@ BEGIN
     VALUES (p_event_type, '-infinity', 0)
     ON CONFLICT (event_type) DO NOTHING;
 
-    SELECT suppressed_count
-    INTO v_suppressed
+    SELECT last_sent_at, suppressed_count
+    INTO v_last_sent_at, v_suppressed
     FROM private.evu_security_alert_throttle
     WHERE event_type = p_event_type
     FOR UPDATE;
 
-    UPDATE private.evu_security_alert_throttle
-    SET
-      suppressed_count = CASE
-        WHEN last_sent_at < now() - interval '60 seconds' THEN 0
-        ELSE suppressed_count + 1
-      END,
-      last_sent_at = CASE
-        WHEN last_sent_at < now() - interval '60 seconds' THEN now()
-        ELSE last_sent_at
-      END
-    WHERE event_type = p_event_type
-    RETURNING (last_sent_at >= now() - interval '1 second'), suppressed_count
-    INTO v_should_send, v_suppressed;
+    IF v_last_sent_at < now() - interval '60 seconds' THEN
+      v_should_send := true;
+      UPDATE private.evu_security_alert_throttle
+      SET last_sent_at = now(), suppressed_count = 0
+      WHERE event_type = p_event_type;
+    ELSE
+      v_should_send := false;
+      UPDATE private.evu_security_alert_throttle
+      SET suppressed_count = suppressed_count + 1
+      WHERE event_type = p_event_type;
+    END IF;
 
     IF v_should_send THEN
       SELECT decrypted_secret
