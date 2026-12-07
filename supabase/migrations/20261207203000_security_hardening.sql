@@ -139,6 +139,22 @@ CREATE OR REPLACE FUNCTION public.hq_ok_glyph (
   AS $function$
   select g = any (array['logo','initials','star','chevron','shield','skull','cross','diamond','bolt','atom','crown','eye']) $function$;
 
+-- Revoke legacy sequence privileges already granted to client-facing roles.
+-- Default-privilege changes below affect future objects only.
+DO $sequence_acl$
+DECLARE seq record;
+BEGIN
+  FOR seq IN
+    SELECT n.nspname, c.relname
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'S'
+  LOOP
+    EXECUTE format('REVOKE ALL ON SEQUENCE %I.%I FROM anon, authenticated', seq.nspname, seq.relname);
+  END LOOP;
+END;
+$sequence_acl$;
+
 -- Restrict default access for future objects created by postgres in public.
 -- Deny access to newly created public objects unless explicitly granted.
 -- Existing object grants are not changed by ALTER DEFAULT PRIVILEGES.
