@@ -12,7 +12,7 @@ begin
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
   select * into st from hq_settings where id = 1;
   staff := hq_level(me.role) >= 3 or me.role = 'admin';
-  if not st.roster_for_members and not staff then return hq_err('forbidden','Состав скрыт настройками.'); end if;
+  if not coalesce(st.roster_for_members, false) and not staff then return hq_err('forbidden','Состав скрыт настройками.'); end if;
   return jsonb_build_object('ok', true, 'items', coalesce((
     select jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'roblox', x.roblox, 'role', x.role, 'unit', x.unit,
         'status', x.status, 'rank_id', x.rank_id, 'avatar_kind', x.avatar_kind, 'avatar_id', x.avatar_id, 'avatar_data', x.avatar_data,
