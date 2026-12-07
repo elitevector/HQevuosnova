@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_viol_delete (
 declare me public.hq_profiles := public.hq_me();
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
+  if me.id is null or me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
   delete from hq_violations where id = nullif(p->>'id','')::uuid;
   perform hq_logw(me.name, 'violation_delete', coalesce(p->>'id',''));
   return jsonb_build_object('ok', true);
