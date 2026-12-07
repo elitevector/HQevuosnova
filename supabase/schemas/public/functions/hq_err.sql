@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION public.hq_err (
   RETURNS jsonb
   LANGUAGE sql
   IMMUTABLE
+  SET search_path TO 'pg_catalog'
   AS $function$
   select jsonb_build_object('ok', false, 'error', c, 'message', m) $function$;
 
