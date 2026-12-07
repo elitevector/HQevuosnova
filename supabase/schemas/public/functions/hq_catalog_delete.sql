@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_catalog_delete (
 declare me public.hq_profiles := public.hq_me(); tb text := p->>'table'; rid uuid := nullif(p->>'id','')::uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if tb = 'ranks' then delete from hq_ranks where id = rid;
   elsif tb = 'medals' then delete from hq_medals where id = rid;
   elsif tb = 'punish' then delete from hq_punish_types where id = rid;
