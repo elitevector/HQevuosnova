@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_log_list (
 declare me public.hq_profiles := public.hq_me();
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   return jsonb_build_object('ok', true, 'items', coalesce((select jsonb_agg(to_jsonb(l) order by l.at desc) from (select * from hq_log order by at desc limit least(500, greatest(1, coalesce(nullif(p->>'limit','')::int, 200)))) l), '[]'));
 end $function$;
 
