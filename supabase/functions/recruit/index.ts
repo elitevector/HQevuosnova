@@ -5,28 +5,34 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 // deno-lint-ignore no-explicit-any
 type Row = Record<string, any>;
 
-/** Значение настройки: сначала из блока «ВСТАВЬ СЮДА» внизу файла, если там пусто, то из Secrets Supabase. */
-function cfg(k: keyof typeof CONFIG): string {
-  const v = String(CONFIG[k] ?? "").trim();
-  return v && !v.startsWith("ВСТАВЬ") ? v : (Deno.env.get(k) ?? "");
-}
-
-// ==================== ОБЩИЕ ФУНКЦИИ (Supabase, Discord) ====================
-const sb = createClient(
-  Deno.env.get("SUPABASE_URL")!,
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-  { auth: { persistSession: false, autoRefreshToken: false } },
+/** Все приватные настройки читаются исключительно из Supabase Edge Function Secrets. */
+const env = (name: string): string => (Deno.env.get(name) ?? "").trim();
+const allowedOrigins = new Set(
+  env("ALLOWED_ORIGIN").split(",").map((value) => value.trim()).filter(Boolean).map((value) => {
+    const parsed = new URL(value);
+    if (parsed.origin !== value || !["https:", "http:"].includes(parsed.protocol)) {
+      throw new Error("ALLOWED_ORIGIN must contain exact origins without paths or trailing slashes");
+    }
+    if (parsed.protocol === "http:" && !["localhost", "127.0.0.1"].includes(parsed.hostname)) {
+      throw new Error("HTTP origins are allowed only for localhost development");
+    }
+    return parsed.origin;
+  }),
 );
 
-const corsHeaders = () => {
-  const origin = cfg("ALLOWED_ORIGIN");
-  return {
-    ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Vary": "Origin",
-  };
-};
+// ==================== ОБЩИЕ ФУНКЦИИ (Supabase, Discord) ====================
+const supabaseUrl = env("SUPABASE_URL");
+const serviceRoleKey = env("SUPABASE_SERVICE_ROLE_KEY");
+if (!supabaseUrl || !serviceRoleKey) throw new Error("Required Supabase server environment is missing");
+const sb = createClient(supabaseUrl, serviceRoleKey, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+const corsHeaders = (origin: string | null = null) => ({
+  ...(origin && allowedOrigins.has(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
+});
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(), "Content-Type": "application/json" } });
 
@@ -48,11 +54,20 @@ async function authUser(req: Request): Promise<AuthUser | null> {
 }
 
 const API = "https://discord.com/api/v10";
-const env = (k: string) => cfg(k as keyof typeof CONFIG);
+function webhookUrl(): string {
+  const raw = env("DISCORD_WEBHOOK_URL");
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.hostname !== "discord.com" || url.search || url.hash ||
+      !/^\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9._-]+\/?$/.test(url.pathname)) return "";
+    return url.toString();
+  } catch { return ""; }
+}
 
 async function notify(kind: "new" | "accepted" | "rejected" | "toggle" | "error", embed: { title: string; fields?: { name: string; value: string }[]; description?: string }, appId?: string) {
   try {
-    const url = env("DISCORD_WEBHOOK_URL");
+    const url = webhookUrl();
     if (!url) return;
     const { data: s } = await sb.from("settings").select("*").eq("id", 1).single();
     if (!s || s["notify_" + kind] === false) return;
@@ -77,7 +92,9 @@ type RoleResult = { ok: boolean; error?: string };
 /** Находит участника по Discord ID и выдаёт настроенную роль. Токен бота — только в секретах функции. */
 async function grantRole(discordId: string): Promise<RoleResult> {
   const T = env("DISCORD_BOT_TOKEN"), G = env("DISCORD_GUILD_ID"), R = env("DISCORD_ROLE_ID");
-  if (!T || !G || !R) return { ok: false, error: "Discord-интеграция не настроена (секреты функции)." };
+  if (!T || !/^\d{17,20}$/.test(G) || !/^\d{17,20}$/.test(R) || !/^\d{17,20}$/.test(discordId)) {
+    return { ok: false, error: "Discord-интеграция не настроена или содержит некорректные ID." };
+  }
   const h = { Authorization: `Bot ${T}` };
   try {
     const m = await fetch(`${API}/guilds/${G}/members/${discordId}`, { headers: h });
@@ -92,7 +109,7 @@ async function grantRole(discordId: string): Promise<RoleResult> {
 }
 
 async function checkIntegrations() {
-  const T = env("DISCORD_BOT_TOKEN"), G = env("DISCORD_GUILD_ID"), R = env("DISCORD_ROLE_ID"), W = env("DISCORD_WEBHOOK_URL");
+  const T = env("DISCORD_BOT_TOKEN"), G = env("DISCORD_GUILD_ID"), R = env("DISCORD_ROLE_ID"), W = webhookUrl();
   const out: { name: string; ok: boolean; detail: string }[] = [];
   const { error } = await sb.from("settings").select("id").eq("id", 1).single();
   out.push({ name: "База данных", ok: !error, detail: error ? error.message : "Соединение установлено" });
@@ -116,8 +133,13 @@ async function checkIntegrations() {
       }
     } catch (_e) { out.push({ name: "Discord-бот", ok: false, detail: "Нет соединения с Discord API" }); }
   }
-  if (!W) out.push({ name: "Webhook уведомлений", ok: false, detail: "DISCORD_WEBHOOK_URL не задан" });
-  else { try { const r = await fetch(W); out.push({ name: "Webhook уведомлений", ok: r.ok, detail: r.ok ? "Webhook доступен" : `HTTP ${r.status}` }); } catch (_e) { out.push({ name: "Webhook уведомлений", ok: false, detail: "Нет соединения" }); } }
+  if (!W) out.push({ name: "Webhook уведомлений", ok: false, detail: "Webhook URL отсутствует или имеет недопустимый формат" });
+  else {
+    try {
+      const r = await fetch(W, { signal: AbortSignal.timeout(8000) });
+      out.push({ name: "Webhook уведомлений", ok: r.ok, detail: r.ok ? "Webhook доступен" : `HTTP ${r.status}` });
+    } catch (_e) { out.push({ name: "Webhook уведомлений", ok: false, detail: "Нет соединения или превышено время ожидания" }); }
+  }
   return out;
 }
 
@@ -180,7 +202,7 @@ async function candidate(u: AuthUser, body: Row): Promise<Response> {
     if (!st.recruitment_open) return json({ error: "closed", message: st.closed_message }, 403);
 
     // Защита: слишком молодые аккаунты Discord (время создания зашито в Discord ID). Порог: секрет MIN_ACCOUNT_DAYS, по умолчанию 7, 0 отключает.
-    const minDays = Number(cfg("MIN_ACCOUNT_DAYS") || "7");
+    const minDays = Number(env("MIN_ACCOUNT_DAYS") || "7");
     if (minDays > 0) {
       const createdMs = Number((BigInt(u.discord_id) >> 22n) + 1420070400000n);
       if (Date.now() - createdMs < minDays * 864e5) {
@@ -419,25 +441,53 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
 }
 
 // ==================== ВХОД В ФУНКЦИЮ ====================
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders() });
+
+async function readJsonBody(req: Request, maxBytes: number): Promise<{ body: Row; byteLength: number }> {
+  const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") throw new Fail("content_type", "Ожидается Content-Type: application/json.", 415);
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Fail("too_large", "Слишком большой запрос.", 413);
+  if (!req.body) throw new Fail("bad_request", "Пустое тело запроса.");
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Fail("too_large", "Слишком большой запрос.", 413);
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  let parsed: unknown;
+  try { parsed = JSON.parse(new TextDecoder().decode(bytes)); }
+  catch { throw new Fail("bad_json", "Некорректный JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Fail("bad_json", "Тело запроса должно быть JSON-объектом.");
+  }
+  return { body: parsed as Row, byteLength: total };
+}
+
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") return json({ error: "method", message: "Метод не поддерживается." }, 405);
   try {
-    const len = Number(req.headers.get("content-length") ?? 0);
-    if (len > 5_000_000) return json({ error: "too_large", message: "Слишком большой запрос." }, 413);
     const u = await authUser(req);
     if (!u) return json({ error: "unauthorized", message: "Требуется вход через Discord." }, 401);
-    const body: Row = await req.json().catch(() => ({}));
+    const { body, byteLength } = await readJsonBody(req, 256 * 1024);
     const act = String(body.action ?? "");
-
-    // Кандидат: проверка статуса и подача заявки
     if (act === "status" || act === "submit") {
-      if (len > 65536) return json({ error: "too_large", message: "Слишком большой запрос." }, 413);
+      if (byteLength > 65536) return json({ error: "too_large", message: "Слишком большой запрос." }, 413);
       return await candidate(u, body);
     }
-
-    // Администратор: права проверяются ТОЛЬКО на сервере по подтверждённому Discord ID
-    const { data: adm } = await sb.from("admins").select("*").eq("discord_id", u.discord_id).maybeSingle();
+    const { data: adm, error: adminError } = await sb.from("admins").select("*").eq("discord_id", u.discord_id).maybeSingle();
+    if (adminError) throw adminError;
     if (!adm) return json({ error: "forbidden", message: "Ваш аккаунт не входит в список администраторов EVU." }, 403);
     const me: Me = { name: String(adm.name || u.name), discord_id: u.discord_id, role: adm.role as Role };
     if (!(act in NEED)) return json({ error: "unknown", message: "Неизвестное действие." }, 400);
@@ -445,24 +495,17 @@ Deno.serve(async (req) => {
     return json(await run(act, body, me));
   } catch (e) {
     if (e instanceof Fail) return json({ error: e.code, message: e.message }, e.status);
-    console.error(e);
+    console.error("recruit request failed", e instanceof Error ? e.name : "unknown");
     return json({ error: "server", message: "Внутренняя ошибка сервера." }, 500);
   }
+}
+
+Deno.serve(async (req) => {
+  const origin = req.headers.get("Origin");
+  if (origin && !allowedOrigins.has(origin)) return new Response("Forbidden origin", { status: 403, headers: { "Vary": "Origin" } });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(origin) });
+  const response = await handleRequest(req);
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(corsHeaders(origin))) headers.set(key, value);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 });
-
-
-// =====================================================================
-// ВСТАВЬ СЮДА: ВСЕ НАСТРОЙКИ В ОДНОМ МЕСТЕ
-// Замени текст «ВСТАВЬ…» в кавычках на свои значения и нажми Deploy.
-// Что не нужно, оставь как есть: такая настройка просто выключена.
-// Не выкладывай этот файл с заполненными значениями на GitHub: токен бота это пароль бота.
-// =====================================================================
-const CONFIG = {
-  DISCORD_BOT_TOKEN: "",
-  DISCORD_GUILD_ID: "",
-  DISCORD_ROLE_ID: "",
-  DISCORD_WEBHOOK_URL: "",
-  ADMIN_URL: "",
-  ALLOWED_ORIGIN: "",
-  MIN_ACCOUNT_DAYS: "",
-};
