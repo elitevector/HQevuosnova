@@ -21,8 +21,14 @@ begin
   end if;
   nm := left(btrim(coalesce(nullif(case when c.lock_name then c.name_hint end, ''), p->>'name', c.name_hint, '')), 40);
   rb := left(btrim(coalesce(nullif(c.roblox_hint, ''), p->>'roblox', '')), 40);
-  if length(nm) < 2 then return hq_err('bad_name','Укажи имя или позывной (от 2 символов).'); end if;
-  if c.role <> 'admin' and length(rb) < 3 then return hq_err('bad_roblox','Укажи ник в Roblox (от 3 символов).'); end if;
+  if length(nm) < 2 then
+    insert into hq_attempts(user_id, ok) values (uid, false);
+    return hq_err('bad_name','Укажи имя или позывной (от 2 символов).');
+  end if;
+  if c.role <> 'admin' and length(rb) < 3 then
+    insert into hq_attempts(user_id, ok) values (uid, false);
+    return hq_err('bad_roblox','Укажи ник в Roblox (от 3 символов).');
+  end if;
   dn := left(coalesce(auth.jwt()->'user_metadata'->'custom_claims'->>'global_name', auth.jwt()->'user_metadata'->>'full_name', auth.jwt()->'user_metadata'->>'name', ''), 80);
   did := left(coalesce(auth.jwt()->'user_metadata'->>'provider_id', auth.jwt()->'user_metadata'->>'sub', ''), 25);
 
