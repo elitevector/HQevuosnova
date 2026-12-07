@@ -10,7 +10,7 @@ declare me public.hq_profiles := public.hq_me(); tb text := p->>'table'; r jsonb
         nm text := left(btrim(coalesce(r->>'name','')), 80);
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if length(nm) < 1 then return hq_err('bad_request','Укажи название.'); end if;
   if r ? 'color' and not hq_ok_color(r->>'color') then return hq_err('bad_request','Цвет в формате #RRGGBB.'); end if;
   if r ? 'glyph' and not hq_ok_glyph(r->>'glyph') then return hq_err('bad_request','Неизвестный значок.'); end if;
