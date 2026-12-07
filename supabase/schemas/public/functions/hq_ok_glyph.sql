@@ -4,6 +4,7 @@ CREATE OR REPLACE FUNCTION public.hq_ok_glyph (
   RETURNS boolean
   LANGUAGE sql
   IMMUTABLE
+  SET search_path TO 'pg_catalog'
   AS $function$
   select g = any (array['logo','initials','star','chevron','shield','skull','cross','diamond','bolt','atom','crown','eye']) $function$;
 
