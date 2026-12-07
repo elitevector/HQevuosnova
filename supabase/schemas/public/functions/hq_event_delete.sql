@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.hq_event_delete (
 declare me public.hq_profiles := public.hq_me();
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   delete from hq_events where id = nullif(p->>'id','')::uuid;
   perform hq_logw(me.name, 'event_delete', coalesce(p->>'id',''));
   return jsonb_build_object('ok', true);
