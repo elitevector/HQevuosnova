@@ -13,6 +13,8 @@ CREATE OR REPLACE FUNCTION public.hq_claim (
 declare cn text; c public.hq_codes; nm text; rb text; pid uuid; mid uuid; m public.hq_medals; pt public.hq_punish_types; dn text; did text; uid uuid := auth.uid();
 begin
   if uid is null then return hq_err('unauthorized','Требуется вход через Discord.'); end if;
+  -- Serialize claims per authenticated user to prevent parallel attempts bypassing the limit or double-claiming.
+  perform pg_advisory_xact_lock(hashtextextended(uid::text, 0));
   if exists (select 1 from hq_profiles where user_id = uid) then return hq_err('has_profile','У тебя уже есть личное дело.'); end if;
   if (select count(*) from hq_attempts where user_id = uid and not ok and at > now() - interval '15 minutes') >= 5 then
     return hq_err('locked','Слишком много неверных кодов. Подожди 15 минут.');
