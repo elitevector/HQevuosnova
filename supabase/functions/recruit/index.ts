@@ -1,0 +1,468 @@
+
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+// deno-lint-ignore no-explicit-any
+type Row = Record<string, any>;
+
+/** Значение настройки: сначала из блока «ВСТАВЬ СЮДА» внизу файла, если там пусто, то из Secrets Supabase. */
+function cfg(k: keyof typeof CONFIG): string {
+  const v = String(CONFIG[k] ?? "").trim();
+  return v && !v.startsWith("ВСТАВЬ") ? v : (Deno.env.get(k) ?? "");
+}
+
+// ==================== ОБЩИЕ ФУНКЦИИ (Supabase, Discord) ====================
+const sb = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  { auth: { persistSession: false, autoRefreshToken: false } },
+);
+
+const corsHeaders = () => {
+  const origin = cfg("ALLOWED_ORIGIN");
+  return {
+    ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+};
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(), "Content-Type": "application/json" } });
+
+type AuthUser = { id: string; discord_id: string; name: string };
+
+/** Проверяет JWT и достаёт ПОДТВЕРЖДЁННЫЙ Discord ID из OAuth-идентичности (а не из никнейма). */
+async function authUser(req: Request): Promise<AuthUser | null> {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) return null;
+  const { data, error } = await sb.auth.getUser(token);
+  if (error || !data.user) return null;
+  const u = data.user, m = u.user_metadata ?? {};
+  const idn = (u.identities ?? []).find((i) => i.provider === "discord");
+  // Never fall back to user_metadata: users can edit it themselves.
+  const discord_id = String(idn?.provider_id ?? idn?.identity_data?.provider_id ?? idn?.identity_data?.sub ?? "");
+  if (!/^\d{5,25}$/.test(discord_id)) return null;
+  const name = String(m.custom_claims?.global_name ?? m.full_name ?? m.name ?? m.user_name ?? "Discord user").slice(0, 80);
+  return { id: u.id, discord_id, name };
+}
+
+const API = "https://discord.com/api/v10";
+const env = (k: string) => cfg(k as keyof typeof CONFIG);
+
+async function notify(kind: "new" | "accepted" | "rejected" | "toggle" | "error", embed: { title: string; fields?: { name: string; value: string }[]; description?: string }, appId?: string) {
+  try {
+    const url = env("DISCORD_WEBHOOK_URL");
+    if (!url) return;
+    const { data: s } = await sb.from("settings").select("*").eq("id", 1).single();
+    if (!s || s["notify_" + kind] === false) return;
+    const admin = env("ADMIN_URL");
+    const body = {
+      username: "EVU Recruitment",
+      allowed_mentions: { parse: [] },
+      embeds: [{
+        title: embed.title.slice(0, 250), description: embed.description?.slice(0, 1000),
+        color: 0xE6E6E6, timestamp: new Date().toISOString(),
+        fields: (embed.fields ?? []).map((f) => ({ name: f.name.slice(0, 250), value: (f.value || "—").slice(0, 1000), inline: true })),
+        footer: { text: "EVU // RECRUITMENT" },
+        ...(admin ? { url: appId ? `${admin}#apps` : admin } : {}),
+      }],
+    };
+    await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) { console.error("notify failed", e); }
+}
+
+type RoleResult = { ok: boolean; error?: string };
+
+/** Находит участника по Discord ID и выдаёт настроенную роль. Токен бота — только в секретах функции. */
+async function grantRole(discordId: string): Promise<RoleResult> {
+  const T = env("DISCORD_BOT_TOKEN"), G = env("DISCORD_GUILD_ID"), R = env("DISCORD_ROLE_ID");
+  if (!T || !G || !R) return { ok: false, error: "Discord-интеграция не настроена (секреты функции)." };
+  const h = { Authorization: `Bot ${T}` };
+  try {
+    const m = await fetch(`${API}/guilds/${G}/members/${discordId}`, { headers: h });
+    if (m.status === 404) return { ok: false, error: "Пользователь не найден на сервере Discord (он должен находиться на сервере)." };
+    if (!m.ok) return { ok: false, error: `Не удалось проверить участника (HTTP ${m.status}).` };
+    const r = await fetch(`${API}/guilds/${G}/members/${discordId}/roles/${R}`, { method: "PUT", headers: { ...h, "X-Audit-Log-Reason": "EVU recruitment: application accepted" } });
+    if (r.status === 204) return { ok: true };
+    if (r.status === 403) return { ok: false, error: "Нет прав: у бота должно быть право Manage Roles, а его роль — выше выдаваемой." };
+    if (r.status === 429) return { ok: false, error: "Discord ограничил запросы. Повторите чуть позже." };
+    return { ok: false, error: `Discord вернул HTTP ${r.status}.` };
+  } catch (_e) { return { ok: false, error: "Нет соединения с Discord API." }; }
+}
+
+async function checkIntegrations() {
+  const T = env("DISCORD_BOT_TOKEN"), G = env("DISCORD_GUILD_ID"), R = env("DISCORD_ROLE_ID"), W = env("DISCORD_WEBHOOK_URL");
+  const out: { name: string; ok: boolean; detail: string }[] = [];
+  const { error } = await sb.from("settings").select("id").eq("id", 1).single();
+  out.push({ name: "База данных", ok: !error, detail: error ? error.message : "Соединение установлено" });
+  if (!T || !G || !R) { out.push({ name: "Discord-бот", ok: false, detail: "Не заданы DISCORD_BOT_TOKEN / DISCORD_GUILD_ID / DISCORD_ROLE_ID" }); }
+  else {
+    const h = { Authorization: `Bot ${T}` };
+    try {
+      const me = await fetch(`${API}/users/@me`, { headers: h });
+      if (!me.ok) out.push({ name: "Discord-бот", ok: false, detail: `Токен отклонён (HTTP ${me.status})` });
+      else {
+        const bot = await me.json();
+        out.push({ name: "Discord-бот", ok: true, detail: `Авторизован как ${bot.username}` });
+        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h })]);
+        if (!roles.ok || !bm.ok) out.push({ name: "Роль EVU и иерархия", ok: false, detail: "Бот не состоит на сервере или нет доступа к ролям" });
+        else {
+          const rl = await roles.json() as { id: string; position: number; name: string }[], mem = await bm.json() as { roles: string[] };
+          const target = rl.find((r) => r.id === R), top = Math.max(0, ...rl.filter((r) => mem.roles.includes(r.id)).map((r) => r.position));
+          if (!target) out.push({ name: "Роль EVU и иерархия", ok: false, detail: "Роль с указанным DISCORD_ROLE_ID не найдена" });
+          else out.push({ name: "Роль EVU и иерархия", ok: top > target.position, detail: top > target.position ? `Роль «${target.name}» ниже роли бота: выдача возможна` : `Роль бота должна стоять ВЫШЕ роли «${target.name}»` });
+        }
+      }
+    } catch (_e) { out.push({ name: "Discord-бот", ok: false, detail: "Нет соединения с Discord API" }); }
+  }
+  if (!W) out.push({ name: "Webhook уведомлений", ok: false, detail: "DISCORD_WEBHOOK_URL не задан" });
+  else { try { const r = await fetch(W); out.push({ name: "Webhook уведомлений", ok: r.ok, detail: r.ok ? "Webhook доступен" : `HTTP ${r.status}` }); } catch (_e) { out.push({ name: "Webhook уведомлений", ok: false, detail: "Нет соединения" }); } }
+  return out;
+}
+
+// ==================== ПРОВЕРКА АНКЕТЫ ====================
+// Серверная копия схемы анкеты. Должна совпадать с core.js.
+const TZ: string[] = [];
+for (let h = -12; h <= 14; h++) TZ.push("UTC" + (h < 0 ? "-" : "+") + Math.abs(h));
+
+type Q = { id: string; t: "text" | "number" | "tz" | "area" | "discord"; req: number; min?: number; max?: number };
+const QUESTIONS: Q[] = [
+  { id: "q1", t: "text", req: 1, min: 3, max: 40 }, { id: "q2", t: "discord", req: 1 },
+  { id: "q3", t: "number", req: 1, min: 1, max: 99 }, { id: "q4", t: "tz", req: 1 },
+  { id: "q5", t: "area", req: 1, min: 20, max: 1500 }, { id: "q6", t: "area", req: 1, min: 20, max: 1000 },
+  { id: "q7", t: "area", req: 1, min: 20, max: 1500 }, { id: "q8", t: "area", req: 1, min: 40, max: 1500 },
+  { id: "q9", t: "area", req: 1, min: 40, max: 1500 }, { id: "q10", t: "area", req: 1, min: 2, max: 1500 },
+  { id: "q11", t: "area", req: 1, min: 20, max: 1200 }, { id: "q12", t: "area", req: 1, min: 30, max: 1200 },
+  { id: "q13", t: "area", req: 1, min: 30, max: 1200 }, { id: "q14", t: "area", req: 1, min: 30, max: 1200 },
+  { id: "q15", t: "area", req: 1, min: 30, max: 1200 }, { id: "q16", t: "text", req: 1, min: 2, max: 60 },
+  { id: "q17", t: "area", req: 1, min: 60, max: 2500 }, { id: "q18", t: "area", req: 1, min: 30, max: 1500 },
+  { id: "q19", t: "area", req: 1, min: 30, max: 1500 }, { id: "q20", t: "area", req: 0, min: 0, max: 1500 },
+];
+
+/** Возвращает { errors, clean }. clean содержит только известные ключи, обрезанные строки. */
+function validate(input: unknown, minAge: number, discordName: string) {
+  const a = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const errors: Record<string, string> = {}, clean: Record<string, string> = {};
+  for (const q of QUESTIONS) {
+    if (q.t === "discord") { clean[q.id] = discordName; continue; }
+    const raw = a[q.id];
+    const v = (typeof raw === "string" || typeof raw === "number" ? String(raw) : "").trim();
+    clean[q.id] = v;
+    if (!v) { if (q.req) errors[q.id] = "Обязательное поле."; continue; }
+    if (q.t === "number") {
+      const n = Number(v);
+      if (!/^\d{1,2}$/.test(v) || n < 1 || n > 99) errors[q.id] = "Укажите возраст числом от 1 до 99.";
+      else if (minAge && n < minAge) errors[q.id] = `Минимальный возраст для подачи: ${minAge}.`;
+    } else if (q.t === "tz") {
+      if (!TZ.includes(v)) errors[q.id] = "Выберите часовой пояс из списка.";
+    } else {
+      if (v.length < (q.min ?? 0)) errors[q.id] = `Слишком коротко: минимум ${q.min} симв.`;
+      else if (v.length > (q.max ?? 2000)) errors[q.id] = `Слишком длинно: максимум ${q.max} симв.`;
+    }
+  }
+  return { errors, clean };
+}
+
+// ==================== КАНДИДАТ: статус и подача заявки ====================
+async function candidate(u: AuthUser, body: Row): Promise<Response> {
+    const { data: st, error: se } = await sb.from("settings").select("*").eq("id", 1).single();
+    if (se || !st) return json({ error: "server", message: "Не удалось загрузить настройки." }, 500);
+
+    const { data: lock } = await sb.from("submission_locks").select("locked_until").eq("discord_id", u.discord_id).maybeSingle();
+    const lockedUntil = lock && new Date(lock.locked_until) > new Date() ? lock.locked_until : null;
+
+    if (body.action === "status") {
+      return json({ open: st.recruitment_open, closed_message: st.closed_message, locked_until: lockedUntil, discord: { id: u.discord_id, name: u.name } });
+    }
+    if (body.action !== "submit") return json({ error: "bad_request", message: "Неизвестное действие." }, 400);
+
+    if (!st.recruitment_open) return json({ error: "closed", message: st.closed_message }, 403);
+
+    // Защита: слишком молодые аккаунты Discord (время создания зашито в Discord ID). Порог: секрет MIN_ACCOUNT_DAYS, по умолчанию 7, 0 отключает.
+    const minDays = Number(cfg("MIN_ACCOUNT_DAYS") || "7");
+    if (minDays > 0) {
+      const createdMs = Number((BigInt(u.discord_id) >> 22n) + 1420070400000n);
+      if (Date.now() - createdMs < minDays * 864e5) {
+        return json({ error: "account_new", message: `Аккаунту Discord должно быть не меньше ${minDays} дн. Подайте заявку позже.` }, 403);
+      }
+    }
+    const { errors, clean } = validate(body.answers, st.min_age, u.name);
+    if (Object.keys(errors).length) return json({ error: "validation", message: "Проверьте поля анкеты.", errors }, 422);
+
+    // Атомарное занятие слота: защита от гонок и повторной подачи в течение 14 дней (по Discord ID).
+    const { data: until, error: le } = await sb.rpc("try_lock", { p_discord: u.discord_id, p_days: 14 });
+    if (le) throw le;
+    if (!until) return json({ error: "locked", message: "Повторная подача пока недоступна.", locked_until: lockedUntil }, 429);
+
+    const { data: app, error: ie } = await sb.from("applications").insert({
+      discord_id: u.discord_id, discord_name: u.name, roblox: clean.q1, answers: clean, source: "web",
+    }).select("id").single();
+    if (ie || !app) {
+      await sb.rpc("release_lock", { p_discord: u.discord_id }); // не блокируем кандидата из-за нашей ошибки
+      await sb.from("admin_log").insert({ action: "notify_error", admin_name: "system", details: { stage: "submit", error: ie?.message ?? "insert failed", discord_id: u.discord_id } });
+      await notify("error", { title: "Ошибка обработки заявки", description: ie?.message ?? "insert failed", fields: [{ name: "Discord ID", value: u.discord_id }] });
+      return json({ error: "server", message: "Не удалось сохранить заявку. Попробуйте ещё раз." }, 500);
+    }
+    await sb.from("submission_locks").update({ last_application: app.id }).eq("discord_id", u.discord_id);
+    await sb.from("admin_log").insert({ action: "submit", application_id: app.id, admin_name: "candidate", admin_discord_id: u.discord_id, details: {} });
+    await notify("new", { title: "Новая заявка в EVU", fields: [{ name: "Roblox", value: clean.q1 }, { name: "Discord", value: u.name }, { name: "ID заявки", value: app.id.slice(0, 8) }] }, app.id);
+    return json({ ok: true, id: app.id, locked_until: until });
+}
+
+// ==================== АДМИНИСТРАТОР ====================
+type Role = "viewer" | "reviewer" | "owner";
+type Me = { name: string; discord_id: string; role: Role };
+
+const RANK: Record<Role, number> = { viewer: 1, reviewer: 2, owner: 3 };
+// Минимальный уровень прав для каждого действия
+const NEED: Record<string, number> = {
+  me: 1, dashboard: 1, list: 1, get: 1, logs: 1, get_settings: 1,
+  set_status: 2, bulk_status: 2, add_note: 2, retry_role: 2,
+  delete: 3, import: 3, set_settings: 3, test: 3,
+};
+const STATUSES = ["new", "review", "accepted", "rejected", "info"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+class Fail extends Error {
+  constructor(public code: string, message: string, public status = 400) { super(message); }
+}
+
+async function log(me: Me, appId: string | null, action: string, details: Row = {}) {
+  await sb.from("admin_log").insert({ admin_discord_id: me.discord_id, admin_name: me.name, application_id: appId, action, details });
+}
+
+async function getApp(id: unknown): Promise<Row> {
+  if (!UUID.test(String(id))) throw new Fail("bad_request", "Некорректный id заявки.");
+  const { data, error } = await sb.from("applications").select("*").eq("id", String(id)).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Fail("not_found", "Заявка не найдена.", 404);
+  return data;
+}
+
+/** Записывает результат выдачи роли в заявку и в журнал. */
+async function applyRole(app: Row, me: Me, action: "role" | "role_retry"): Promise<{ app: Row; role: RoleResult }> {
+  const role = await grantRole(app.discord_id);
+  const { data } = await sb.from("applications")
+    .update({ role_status: role.ok ? "granted" : "failed", role_error: role.ok ? "" : (role.error ?? "") })
+    .eq("id", app.id).select("*").single();
+  await log(me, app.id, action, { ok: role.ok, error: role.error ?? null });
+  if (!role.ok) {
+    await notify("error", {
+      title: "Не удалось выдать роль EVU", description: role.error,
+      fields: [{ name: "Roblox", value: app.roblox }, { name: "Discord", value: app.discord_name }],
+    }, app.id);
+  }
+  return { app: data ?? app, role };
+}
+
+async function setStatus(app: Row, status: string, note: unknown, me: Me): Promise<{ app: Row; role: RoleResult | null }> {
+  if (!STATUSES.includes(status)) throw new Fail("bad_status", "Неизвестный статус.");
+  const now = new Date().toISOString();
+  const notes: Row[] = Array.isArray(app.notes) ? [...app.notes] : [];
+  const text = String(note ?? "").trim().slice(0, 2000);
+  if (text) notes.push({ id: crypto.randomUUID(), at: now, by: me.name, text });
+  const { data, error } = await sb.from("applications")
+    .update({ status, notes, reviewed_by: me.name, reviewed_at: now }).eq("id", app.id).select("*").single();
+  if (error || !data) throw error ?? new Fail("server", "Не удалось сохранить статус.", 500);
+  await log(me, app.id, "status", { from: app.status, to: status, note: text });
+
+  let cur: Row = data, role: RoleResult | null = null;
+  if (status === "accepted") {
+    // Автовыдача роли EVU ботом сразу после принятия
+    const r = await applyRole(data, me, "role");
+    cur = r.app; role = r.role;
+  }
+  if (status === "accepted" || status === "rejected") {
+    const fields = [{ name: "Roblox", value: app.roblox }, { name: "Discord", value: app.discord_name }, { name: "Решил", value: me.name }];
+    if (role) fields.push({ name: "Роль", value: role.ok ? "выдана" : "не выдана" });
+    await notify(status, { title: status === "accepted" ? "Заявка принята" : "Заявка отклонена", fields }, app.id);
+  }
+  return { app: cur, role };
+}
+
+const S_STR: Record<string, number> = { closed_message: 1000, success_message: 1000, rules_text: 4000 };
+const S_BOOL = ["recruitment_open", "notify_new", "notify_accepted", "notify_rejected", "notify_toggle", "notify_error"];
+
+async function run(act: string, p: Row, me: Me): Promise<Row> {
+  switch (act) {
+    case "me": return { name: me.name, discord_id: me.discord_id, role: me.role };
+
+    case "dashboard": {
+      const counts: Record<string, number> = {};
+      const since = new Date(Date.now() - 14 * 864e5).toISOString();
+      const [total, byStatus, recent, series, logs, st] = await Promise.all([
+        sb.from("applications").select("id", { count: "exact", head: true }),
+        Promise.all(STATUSES.map((s) => sb.from("applications").select("id", { count: "exact", head: true }).eq("status", s))),
+        sb.from("applications").select("*").order("created_at", { ascending: false }).limit(6),
+        sb.from("applications").select("created_at").gte("created_at", since),
+        sb.from("admin_log").select("*").order("created_at", { ascending: false }).limit(8),
+        sb.from("settings").select("recruitment_open").eq("id", 1).single(),
+      ]);
+      counts.total = total.count ?? 0;
+      STATUSES.forEach((s, i) => { counts[s] = byStatus[i].count ?? 0; });
+      const days: Record<string, number> = {};
+      (series.data ?? []).forEach((r: Row) => { const d = String(r.created_at).slice(0, 10); days[d] = (days[d] ?? 0) + 1; });
+      const ser = [];
+      for (let i = 13; i >= 0; i--) { const d = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); ser.push({ day: d, n: days[d] ?? 0 }); }
+      return { counts, series: ser, recent: recent.data ?? [], logs: logs.data ?? [], open: !!st.data?.recruitment_open };
+    }
+
+    case "list": {
+      const { data, error } = await sb.from("applications").select("*").order("created_at", { ascending: false }).limit(2000);
+      if (error) throw error;
+      return { items: data ?? [] };
+    }
+
+    case "get": {
+      const app = await getApp(p.id);
+      const { data } = await sb.from("admin_log").select("*").eq("application_id", app.id).order("created_at", { ascending: false }).limit(100);
+      return { app, logs: data ?? [] };
+    }
+
+    case "set_status": return await setStatus(await getApp(p.id), String(p.status ?? ""), p.note, me);
+
+    case "bulk_status": {
+      const ids = Array.isArray(p.ids) ? p.ids.slice(0, 100) : [];
+      if (!STATUSES.includes(String(p.status))) throw new Fail("bad_status", "Неизвестный статус.");
+      const results: Row[] = [];
+      for (const id of ids) {
+        try { const r = await setStatus(await getApp(id), String(p.status), "", me); results.push({ id, role_status: r.app.role_status }); }
+        catch (e) { if (e instanceof Fail && e.code === "not_found") continue; throw e; }
+      }
+      return { results };
+    }
+
+    case "add_note": {
+      const app = await getApp(p.id), text = String(p.text ?? "").trim().slice(0, 2000);
+      if (!text) throw new Fail("empty", "Пустая заметка.");
+      const notes: Row[] = Array.isArray(app.notes) ? [...app.notes] : [];
+      notes.push({ id: crypto.randomUUID(), at: new Date().toISOString(), by: me.name, text });
+      const { data, error } = await sb.from("applications").update({ notes }).eq("id", app.id).select("*").single();
+      if (error) throw error;
+      await log(me, app.id, "note");
+      return { app: data };
+    }
+
+    case "retry_role": {
+      const app = await getApp(p.id);
+      if (app.status !== "accepted") throw new Fail("bad_state", "Роль выдаётся только принятым кандидатам.");
+      return await applyRole(app, me, "role_retry");
+    }
+
+    case "delete": {
+      const ids = (Array.isArray(p.ids) ? p.ids : []).map(String).filter((i: string) => UUID.test(i)).slice(0, 200);
+      if (!ids.length) return { deleted: 0 };
+      const { error } = await sb.from("applications").delete().in("id", ids);
+      if (error) throw error;
+      // submission_locks не трогаем: 14-дневное ограничение переживает удаление заявки
+      await log(me, null, "delete", { count: ids.length });
+      return { deleted: ids.length };
+    }
+
+    case "import": {
+      const items = Array.isArray(p.items) ? p.items.slice(0, 200) : [];
+      let imported = 0, skipped = 0;
+      const rows: Row[] = [];
+      for (const it of items as Row[]) {
+        if (!it || typeof it.roblox !== "string" || !it.roblox.trim() || !it.answers || typeof it.answers !== "object") { skipped++; continue; }
+        const answers: Record<string, string> = {};
+        for (let n = 1; n <= 20; n++) { const v = it.answers["q" + n]; answers["q" + n] = (typeof v === "string" || typeof v === "number" ? String(v) : "").slice(0, 2500); }
+        const created = new Date(it.created_at);
+        rows.push({
+          discord_id: String(it.discord_id ?? "").slice(0, 25), discord_name: String(it.discord_name ?? "").slice(0, 80),
+          roblox: it.roblox.trim().slice(0, 40), answers,
+          status: STATUSES.includes(it.status) ? it.status : "new",
+          created_at: isNaN(created.getTime()) ? new Date().toISOString() : created.toISOString(), source: "import",
+        });
+      }
+      if (rows.length) {
+        const { error } = await sb.from("applications").insert(rows);
+        if (error) throw error;
+        imported = rows.length;
+      }
+      await log(me, null, "import", { imported, skipped });
+      return { imported, skipped };
+    }
+
+    case "logs": {
+      const n = Math.max(1, Math.min(500, parseInt(String(p.limit ?? 300), 10) || 300));
+      const { data } = await sb.from("admin_log").select("*").order("created_at", { ascending: false }).limit(n);
+      return { items: data ?? [] };
+    }
+
+    case "get_settings": {
+      const { data, error } = await sb.from("settings").select("*").eq("id", 1).single();
+      if (error) throw error;
+      return { settings: data };
+    }
+
+    case "set_settings": {
+      const s: Row = p.settings && typeof p.settings === "object" ? p.settings : {};
+      const patch: Row = {};
+      for (const k of S_BOOL) if (k in s) patch[k] = !!s[k];
+      for (const k in S_STR) if (k in s) patch[k] = String(s[k] ?? "").slice(0, S_STR[k]);
+      if ("min_age" in s) patch.min_age = Math.max(0, Math.min(99, parseInt(String(s.min_age), 10) || 0));
+      patch.updated_at = new Date().toISOString(); patch.updated_by = me.name;
+      const { data: old } = await sb.from("settings").select("recruitment_open").eq("id", 1).single();
+      const { data, error } = await sb.from("settings").update(patch).eq("id", 1).select("*").single();
+      if (error) throw error;
+      const toggled = "recruitment_open" in patch && !!old && old.recruitment_open !== patch.recruitment_open;
+      await log(me, null, "settings", { open: data.recruitment_open, toggled });
+      if (toggled) await notify("toggle", { title: data.recruitment_open ? "Набор в EVU открыт" : "Набор в EVU закрыт", fields: [{ name: "Администратор", value: me.name }] });
+      return { settings: data };
+    }
+
+    case "test": return { checks: await checkIntegrations() };
+  }
+  throw new Fail("unknown", "Неизвестное действие.");
+}
+
+// ==================== ВХОД В ФУНКЦИЮ ====================
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders() });
+  if (req.method !== "POST") return json({ error: "method", message: "Метод не поддерживается." }, 405);
+  try {
+    const len = Number(req.headers.get("content-length") ?? 0);
+    if (len > 5_000_000) return json({ error: "too_large", message: "Слишком большой запрос." }, 413);
+    const u = await authUser(req);
+    if (!u) return json({ error: "unauthorized", message: "Требуется вход через Discord." }, 401);
+    const body: Row = await req.json().catch(() => ({}));
+    const act = String(body.action ?? "");
+
+    // Кандидат: проверка статуса и подача заявки
+    if (act === "status" || act === "submit") {
+      if (len > 65536) return json({ error: "too_large", message: "Слишком большой запрос." }, 413);
+      return await candidate(u, body);
+    }
+
+    // Администратор: права проверяются ТОЛЬКО на сервере по подтверждённому Discord ID
+    const { data: adm } = await sb.from("admins").select("*").eq("discord_id", u.discord_id).maybeSingle();
+    if (!adm) return json({ error: "forbidden", message: "Ваш аккаунт не входит в список администраторов EVU." }, 403);
+    const me: Me = { name: String(adm.name || u.name), discord_id: u.discord_id, role: adm.role as Role };
+    if (!(act in NEED)) return json({ error: "unknown", message: "Неизвестное действие." }, 400);
+    if ((RANK[me.role] ?? 0) < NEED[act]) return json({ error: "forbidden", message: "Недостаточно прав для этого действия." }, 403);
+    return json(await run(act, body, me));
+  } catch (e) {
+    if (e instanceof Fail) return json({ error: e.code, message: e.message }, e.status);
+    console.error(e);
+    return json({ error: "server", message: "Внутренняя ошибка сервера." }, 500);
+  }
+});
+
+
+// =====================================================================
+// ВСТАВЬ СЮДА: ВСЕ НАСТРОЙКИ В ОДНОМ МЕСТЕ
+// Замени текст «ВСТАВЬ…» в кавычках на свои значения и нажми Deploy.
+// Что не нужно, оставь как есть: такая настройка просто выключена.
+// Не выкладывай этот файл с заполненными значениями на GitHub: токен бота это пароль бота.
+// =====================================================================
+const CONFIG = {
+  DISCORD_BOT_TOKEN: "",
+  DISCORD_GUILD_ID: "",
+  DISCORD_ROLE_ID: "",
+  DISCORD_WEBHOOK_URL: "",
+  ADMIN_URL: "",
+  ALLOWED_ORIGIN: "",
+  MIN_ACCOUNT_DAYS: "",
+};
