@@ -10,20 +10,24 @@ declare me public.hq_profiles := public.hq_me(); t public.hq_profiles; pt jsonb 
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
   if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  -- Serialize all role changes with director deletions so the last-director invariant cannot race.
+  if pt ? 'role' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('evu-hq:director-count', 0));
+  end if;
   select * into t from hq_profiles where id = nullif(p->>'id','')::uuid;
   if t.id is null then return hq_err('not_found','Личное дело не найдено.'); end if;
   if pt ? 'role' then
     nr := pt->>'role';
-    if nr not in ('cadet','soldier','officer','commander','director','admin') then return hq_err('bad_request','Неизвестная роль.'); end if;
+    if nr is null or nr not in ('cadet','soldier','officer','commander','director','admin') then return hq_err('bad_request','Неизвестная роль.'); end if;
     if t.role = 'director' and nr <> 'director' and (select count(*) from hq_profiles where role = 'director') < 2 then
       return hq_err('last_director','Нельзя снять последнего директора.');
     end if;
   end if;
-  if pt ? 'status' and (pt->>'status') not in ('active','reserve','discharged') then return hq_err('bad_request','Неизвестный статус.'); end if;
-  if pt ? 'name' and length(btrim(pt->>'name')) < 2 then return hq_err('bad_request','Имя от 2 символов.'); end if;
+  if pt ? 'status' and coalesce(pt->>'status','') not in ('active','reserve','discharged') then return hq_err('bad_request','Неизвестный статус.'); end if;
+  if pt ? 'name' and length(btrim(coalesce(pt->>'name',''))) < 2 then return hq_err('bad_request','Имя от 2 символов.'); end if;
   if pt ? 'avatar_kind' then
     ka := pt->>'avatar_kind';
-    if ka not in ('none','preset','upload','url') then return hq_err('bad_request','Неизвестный тип аватарки.'); end if;
+    if ka is null or ka not in ('none','preset','upload','url') then return hq_err('bad_request','Неизвестный тип аватарки.'); end if;
     if ka = 'upload' and ((pt->>'avatar_data') !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$' or length(pt->>'avatar_data') > 40000) then return hq_err('bad_avatar','Нужна картинка PNG, JPEG или WEBP до 30 КБ.'); end if;
     if ka = 'url' and ((pt->>'avatar_data') !~ '^https://[^\s]+$' or length(pt->>'avatar_data') > 500) then return hq_err('bad_avatar','Нужна ссылка https:// на картинку.'); end if;
   end if;
