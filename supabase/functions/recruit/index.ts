@@ -103,10 +103,14 @@ async function grantRole(discordId: string): Promise<RoleResult> {
   }
   const h = { Authorization: `Bot ${T}` };
   try {
-    const m = await fetch(`${API}/guilds/${G}/members/${discordId}`, { headers: h });
+    const m = await fetch(`${API}/guilds/${G}/members/${discordId}`, { headers: h, signal: AbortSignal.timeout(8000) });
     if (m.status === 404) return { ok: false, error: "Пользователь не найден на сервере Discord (он должен находиться на сервере)." };
     if (!m.ok) return { ok: false, error: `Не удалось проверить участника (HTTP ${m.status}).` };
-    const r = await fetch(`${API}/guilds/${G}/members/${discordId}/roles/${R}`, { method: "PUT", headers: { ...h, "X-Audit-Log-Reason": "EVU recruitment: application accepted" } });
+    const r = await fetch(`${API}/guilds/${G}/members/${discordId}/roles/${R}`, {
+      method: "PUT",
+      headers: { ...h, "X-Audit-Log-Reason": "EVU recruitment: application accepted" },
+      signal: AbortSignal.timeout(8000),
+    });
     if (r.status === 204) return { ok: true };
     if (r.status === 403) return { ok: false, error: "Нет прав: у бота должно быть право Manage Roles, а его роль — выше выдаваемой." };
     if (r.status === 429) return { ok: false, error: "Discord ограничил запросы. Повторите чуть позже." };
@@ -501,7 +505,7 @@ async function handleRequest(req: Request): Promise<Response> {
     if (adminError) throw adminError;
     if (!adm) return json({ error: "forbidden", message: "Ваш аккаунт не входит в список администраторов EVU." }, 403);
     const me: Me = { name: String(adm.name || u.name), discord_id: u.discord_id, role: adm.role as Role };
-    if (!(act in NEED)) return json({ error: "unknown", message: "Неизвестное действие." }, 400);
+    if (!Object.hasOwn(NEED, act)) return json({ error: "unknown", message: "Неизвестное действие." }, 400);
     if ((RANK[me.role] ?? 0) < NEED[act]) return json({ error: "forbidden", message: "Недостаточно прав для этого действия." }, 403);
     return json(await run(act, body, me));
   } catch (e) {
