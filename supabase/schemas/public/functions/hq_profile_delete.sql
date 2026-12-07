@@ -10,6 +10,8 @@ declare me public.hq_profiles := public.hq_me(); t public.hq_profiles;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
   if me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  -- Share the same transaction lock used by role changes.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('evu-hq:director-count', 0));
   select * into t from hq_profiles where id = nullif(p->>'id','')::uuid;
   if t.id is null then return hq_err('not_found','Личное дело не найдено.'); end if;
   if t.role = 'director' and (select count(*) from hq_profiles where role = 'director') < 2 then return hq_err('last_director','Нельзя удалить последнего директора.'); end if;
