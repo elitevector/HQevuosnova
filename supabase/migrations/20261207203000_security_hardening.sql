@@ -40,7 +40,13 @@ begin
   where i.user_id = uid and i.provider = 'discord'
   order by i.created_at desc
   limit 1;
-  if coalesce(did, '') !~ '^[0-9]{5,25}
+  if coalesce(did, '') !~ '^[0-9]{5,25}$' then
+    insert into hq_attempts(user_id, ok) values (uid, false);
+    return hq_err('discord_identity_missing','Не удалось подтвердить Discord ID. Повтори вход через Discord.');
+  end if;
+
+  insert into hq_profiles (user_id, discord_id, discord_name, name, roblox, role, unit, rank_id, avatar_kind, avatar_id, code_id)
+  values (uid, did, dn, nm, rb, c.role, case when c.role = 'admin' then '' else c.unit end,
           case when c.role = 'admin' then null else c.rank_id end,
           case when c.avatar_id is null then 'none' else 'preset' end, c.avatar_id, c.id)
   returning id into pid;
