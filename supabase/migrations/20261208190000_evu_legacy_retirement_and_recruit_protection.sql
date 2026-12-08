@@ -241,7 +241,8 @@ BEGIN
               jsonb_build_object('name','ID субъекта','value',CASE WHEN p_actor_id IS NULL THEN 'не определён' ELSE left(p_actor_id::text,8) END,'inline',true),
               jsonb_build_object('name','Дополнительно','value',left(coalesce(
                 p_details->>'directive', p_details->>'rpc', p_details->>'error_code',
-                p_details->>'action', p_details->>'role', p_details->>'http_status',
+                NULLIF(p_details->>'action',''), NULLIF(p_details->>'role',''),
+                p_details->>'http_status',
                 'Подробности ограничены для защиты данных'
               ),180),'inline',false),
               jsonb_build_object('name','Подавлено за интервал','value',v_suppressed::text,'inline',true),
