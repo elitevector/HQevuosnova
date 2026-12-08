@@ -26,10 +26,6 @@ begin
   return tok;
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_login"(text) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_login"(text) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_login"(text) TO "postgres";
-
-REVOKE ALL ON FUNCTION "public"."evu_login"(text) FROM PUBLIC, "anon", "authenticated";
+REVOKE ALL ON FUNCTION "public"."evu_login"(text) FROM PUBLIC, "anon", "authenticated", "service_role";
