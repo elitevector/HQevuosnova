@@ -22,8 +22,10 @@ begin
   ex := case when nullif(p->>'expires_days','') is null then null else now() + make_interval(days => least(365, greatest(1, (p->>'expires_days')::int))) end;
   for i in 1..n loop
     c := hq_gen_code();
-    insert into hq_codes (code, code_norm, role, unit, rank_id, name_hint, lock_name, roblox_hint, avatar_id, medal_ids, punish_id, punish_text, start_note, label, expires_at, max_uses, created_by_name)
-    values (c, replace(c, '-', ''), rl, un, rk, left(btrim(coalesce(p->>'name_hint','')), 40), coalesce((p->>'lock_name')::boolean, false), left(btrim(coalesce(p->>'roblox_hint','')), 40),
+    insert into hq_codes (code, code_hash, role, unit, rank_id, name_hint, lock_name, roblox_hint, avatar_id, medal_ids, punish_id, punish_text, start_note, label, expires_at, max_uses, created_by_name)
+    values ('EVU-****-****-' || right(replace(c, '-', ''), 4),
+            encode(extensions.digest(replace(c, '-', ''), 'sha256'), 'hex'),
+            rl, un, rk, left(btrim(coalesce(p->>'name_hint','')), 40), coalesce((p->>'lock_name')::boolean, false), left(btrim(coalesce(p->>'roblox_hint','')), 40),
             (select id from hq_avatars where id = nullif(p->>'avatar_id','')::uuid), meds, pid, left(coalesce(p->>'punish_text',''), 1000),
             left(coalesce(p->>'start_note',''), 1000), left(coalesce(p->>'label',''), 80), ex, mx, me.name);
     out := out || to_jsonb(c);
