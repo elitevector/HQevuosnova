@@ -261,6 +261,69 @@ const NEED: Record<string, number> = {
 const STATUSES = ["new", "review", "accepted", "rejected", "info"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function requestIp(req: Request): string {
+  const cf = (req.headers.get("cf-connecting-ip") ?? "").trim();
+  const forwarded = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
+  const value = cf || forwarded;
+  return value && value.length <= 80 && !/[\\r\\n]/.test(value) ? value : "";
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function durableRateLimited(scope: "ip" | "user" | "admin", subject: string, limit: number): Promise<boolean> {
+  const subjectHash = await sha256Hex("evu-recruit-rate-v1:" + scope + ":" + subject);
+  const { data, error } = await sb.rpc("evu_recruit_rate_limit", {
+    p_scope: scope,
+    p_subject_hash: subjectHash,
+    p_limit: limit,
+    p_window_seconds: 60,
+  });
+  if (error) {
+    console.error("durable recruit rate limit unavailable", error.code || "unknown");
+    throw new Fail("rate_limit_unavailable", "Защита запросов временно недоступна. Повторите позже.", 503);
+  }
+  return data !== true;
+}
+
+async function reportSecurity(
+  req: Request,
+  kind: "recruit_auth_denied" | "recruit_admin_denied" | "recruit_privilege_denied" | "recruit_rate_limited" | "recruit_admin_rate_limited",
+  action: string,
+  status: 401 | 403 | 429,
+  role = "",
+): Promise<void> {
+  const ip = requestIp(req);
+  if (!ip) return;
+  try {
+    const reporterHash = await sha256Hex("evu-security-reporter-v1:" + ip);
+    const safeAction = /^[a-z0-9_]{1,40}$/.test(action) ? action : "unknown";
+    const response = await fetch(supabaseUrl + "/functions/v1/security-monitor", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": serviceRoleKey,
+        "Authorization": "Bearer " + serviceRoleKey,
+      },
+      body: JSON.stringify({
+        kind,
+        reporter_hash: reporterHash,
+        action: safeAction,
+        status: String(status),
+        role: ["viewer", "reviewer", "owner"].includes(role) ? role : "",
+      }),
+      signal: AbortSignal.timeout(1800),
+    });
+    if (!response.ok && response.status !== 204) {
+      console.warn("security monitor rejected recruit event", response.status);
+    }
+  } catch (_error) {
+    // Monitoring must never change the result of the protected request.
+  }
+}
+
 class Fail extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
 }
@@ -521,21 +584,47 @@ function rateLimited(key: string, limit = 120, windowMs = 60_000): boolean {
 async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") return json({ error: "method", message: "Метод не поддерживается." }, 405);
   try {
+    // Edge-wide IP limit covers unauthenticated requests too; only the digest is stored.
+    const ip = requestIp(req);
+    if (ip && await durableRateLimited("ip", ip, 240)) {
+      await reportSecurity(req, "recruit_rate_limited", "ip", 429);
+      return json({ error: "rate_limited", message: "Слишком много запросов с этого адреса. Подождите минуту." }, 429);
+    }
+
     const u = await authUser(req);
-    if (!u) return json({ error: "unauthorized", message: "Требуется вход через Discord." }, 401);
-    if (rateLimited(u.id)) return json({ error: "rate_limited", message: "Слишком много запросов. Подождите минуту." }, 429);
+    if (!u) {
+      await reportSecurity(req, "recruit_auth_denied", "auth", 401);
+      return json({ error: "unauthorized", message: "Требуется вход через Discord." }, 401);
+    }
+    if (await durableRateLimited("user", u.id, 120) || rateLimited(u.id)) {
+      await reportSecurity(req, "recruit_rate_limited", "user", 429);
+      return json({ error: "rate_limited", message: "Слишком много запросов. Подождите минуту." }, 429);
+    }
+
     const { body, byteLength } = await readJsonBody(req, 256 * 1024);
     const act = String(body.action ?? "");
     if (act === "status" || act === "submit") {
       if (byteLength > 65536) return json({ error: "too_large", message: "Слишком большой запрос." }, 413);
       return await candidate(u, body);
     }
+
     const { data: adm, error: adminError } = await sb.from("admins").select("*").eq("discord_id", u.discord_id).maybeSingle();
     if (adminError) throw adminError;
-    if (!adm) return json({ error: "forbidden", message: "Ваш аккаунт не входит в список администраторов EVU." }, 403);
+    if (!adm) {
+      await reportSecurity(req, "recruit_admin_denied", /^[a-z0-9_]{1,40}$/.test(act) ? act : "unknown", 403);
+      return json({ error: "forbidden", message: "Ваш аккаунт не входит в список администраторов EVU." }, 403);
+    }
+
     const me: Me = { name: String(adm.name || u.name), discord_id: u.discord_id, role: adm.role as Role };
+    if (await durableRateLimited("admin", u.id, 60)) {
+      await reportSecurity(req, "recruit_admin_rate_limited", /^[a-z0-9_]{1,40}$/.test(act) ? act : "unknown", 429, me.role);
+      return json({ error: "rate_limited", message: "Слишком много запросов к панели набора. Подождите минуту." }, 429);
+    }
     if (!Object.hasOwn(NEED, act)) return json({ error: "unknown", message: "Неизвестное действие." }, 400);
-    if ((RANK[me.role] ?? 0) < NEED[act]) return json({ error: "forbidden", message: "Недостаточно прав для этого действия." }, 403);
+    if ((RANK[me.role] ?? 0) < NEED[act]) {
+      await reportSecurity(req, "recruit_privilege_denied", act, 403, me.role);
+      return json({ error: "forbidden", message: "Недостаточно прав для этого действия." }, 403);
+    }
     return json(await run(act, body, me));
   } catch (e) {
     if (e instanceof Fail) return json({ error: e.code, message: e.message }, e.status);
