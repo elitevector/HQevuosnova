@@ -1,7 +1,7 @@
 CREATE TABLE "public"."hq_codes" (
   "id"              uuid                     NOT NULL DEFAULT gen_random_uuid(),
   "code"            text                     NOT NULL,
-  "code_norm"       text                     NOT NULL,
+  "code_hash"       text                     NOT NULL,
   "role"            text                     NOT NULL DEFAULT 'cadet'::text,
   "unit"            text                     NOT NULL DEFAULT ''::text,
   "rank_id"         uuid,
@@ -22,7 +22,7 @@ CREATE TABLE "public"."hq_codes" (
   "created_at"      timestamp with time zone NOT NULL DEFAULT now(),
   "last_used_at"    timestamp with time zone,
   CONSTRAINT "hq_codes_avatar_id_fkey" FOREIGN KEY (avatar_id) REFERENCES public.hq_avatars(id) ON DELETE SET NULL,
-  CONSTRAINT "hq_codes_code_norm_key" UNIQUE (code_norm),
+  CONSTRAINT "hq_codes_code_hash_key" UNIQUE (code_hash),
   CONSTRAINT "hq_codes_max_uses_check" CHECK (((max_uses >= 1) AND (max_uses <= 1000))),
   CONSTRAINT "hq_codes_pkey" PRIMARY KEY (id),
   CONSTRAINT "hq_codes_role_check" CHECK ((role = ANY (ARRAY['cadet'::text, 'soldier'::text, 'officer'::text, 'commander'::text, 'director'::text, 'admin'::text]))),
