@@ -14,10 +14,6 @@ begin
   delete from evu_sessions;
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_set_password"(text) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_admin_set_password"(text) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_set_password"(text) TO "postgres";
-
-REVOKE ALL ON FUNCTION "public"."evu_admin_set_password"(text) FROM PUBLIC, "anon", "authenticated";
+REVOKE ALL ON FUNCTION "public"."evu_admin_set_password"(text) FROM PUBLIC, "anon", "authenticated", "service_role";
