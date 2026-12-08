@@ -12,10 +12,7 @@ begin
   return query select * from evu_cards where site = s order by sort, created_at;
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_cards"(text, text) TO PUBLIC, "anon", "authenticated";
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_cards"(text, text) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_admin_cards"(text, text) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_cards"(text, text) TO "postgres";
+REVOKE ALL ON FUNCTION "public"."evu_admin_cards"(text, text) FROM PUBLIC, "anon", "authenticated", "service_role";
