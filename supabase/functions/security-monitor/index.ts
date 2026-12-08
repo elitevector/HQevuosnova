@@ -16,14 +16,6 @@ const SCRIPT_DIRECTIVES = new Set([
   "script-src", "script-src-elem", "script-src-attr",
   "object-src", "base-uri", "worker-src",
 ]);
-const RECRUIT_SECURITY_KINDS = new Set([
-  "recruit_auth_denied",
-  "recruit_admin_denied",
-  "recruit_privilege_denied",
-  "recruit_rate_limited",
-  "recruit_admin_rate_limited",
-]);
-const RECRUIT_ROLES = new Set(["", "viewer", "reviewer", "owner"]);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -99,28 +91,8 @@ Deno.serve(async (req: Request) => {
 
   const kind = String(input.kind || "");
   let report: Record<string, string>;
-  let trustedReporterHash = "";
 
-  if (RECRUIT_SECURITY_KINDS.has(kind)) {
-    // Only the recruit Edge Function may submit server-side authorization events.
-    const trustedServiceRequest =
-      req.headers.get("authorization") === `Bearer ${SERVICE_ROLE_KEY}` &&
-      req.headers.get("apikey") === SERVICE_ROLE_KEY;
-    if (!trustedServiceRequest) return new Response("Forbidden", { status: 403 });
-
-    const reporterHash = String(input.reporter_hash || "");
-    const action = String(input.action || "");
-    const status = String(input.status || "");
-    const role = String(input.role || "");
-    if (!/^[a-f0-9]{64}$/.test(reporterHash) ||
-      !/^[a-z0-9_]{1,40}$/.test(action) ||
-      !["401", "403", "429"].includes(status) ||
-      !RECRUIT_ROLES.has(role)) {
-      return new Response("Invalid report", { status: 400 });
-    }
-    trustedReporterHash = reporterHash;
-    report = { kind, action, status, role };
-  } else if (kind === "csp_violation") {
+  if (kind === "csp_violation") {
     const directive = String(input.directive || "").slice(0, 80);
     if (!SCRIPT_DIRECTIVES.has(directive)) return new Response(null, { status: 204 });
     report = {
@@ -143,7 +115,7 @@ Deno.serve(async (req: Request) => {
     return new Response(null, { status: 204 });
   }
 
-  const reporterHash = trustedReporterHash || await hashReporter(req);
+  const reporterHash = await hashReporter(req);
   const { data, error } = await sb.rpc("evu_security_report", {
     p_report: report,
     p_reporter_hash: reporterHash,
