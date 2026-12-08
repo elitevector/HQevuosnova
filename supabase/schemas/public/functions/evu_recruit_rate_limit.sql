@@ -12,6 +12,7 @@ SET search_path TO 'pg_catalog', 'private'
 AS $function$
 DECLARE
   v_hits integer;
+  v_cleanup boolean := false;
   v_now timestamptz := clock_timestamp();
 BEGIN
   IF coalesce(p_scope, '') NOT IN ('ip', 'user', 'admin')
@@ -42,9 +43,15 @@ BEGIN
     last_seen_at = v_now
   RETURNING hit_count INTO v_hits;
 
-  -- Opportunistic bounded cleanup: at most one caller per five-minute slot.
-  IF mod(extract(epoch FROM v_now)::bigint, 300) = 0
-    AND pg_try_advisory_xact_lock(781204, 90217) THEN
+  -- Persistent row lock ensures cleanup runs at most once per five-minute slot,
+  -- even when many Edge requests arrive during the same second.
+  UPDATE private.evu_security_maintenance
+  SET recruit_limits_cleanup_at = v_now
+  WHERE id = true
+    AND recruit_limits_cleanup_at < v_now - interval '5 minutes'
+  RETURNING true INTO v_cleanup;
+
+  IF coalesce(v_cleanup, false) THEN
     DELETE FROM private.evu_recruit_rate_limits
     WHERE (scope, subject_hash) IN (
       SELECT scope, subject_hash
