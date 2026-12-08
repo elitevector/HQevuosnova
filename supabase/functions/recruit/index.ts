@@ -262,19 +262,25 @@ const STATUSES = ["new", "review", "accepted", "rejected", "info"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function requestIp(req: Request): string {
-  const cf = (req.headers.get("cf-connecting-ip") ?? "").trim();
-  const forwarded = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
-  const value = cf || forwarded;
-  return value && value.length <= 80 && !/[\\r\\n]/.test(value) ? value : "";
+  // Trust only the gateway-provided Cloudflare header; client-supplied X-Forwarded-For is spoofable.
+  const value = (req.headers.get("cf-connecting-ip") ?? "").trim();
+  return value && value.length <= 80 && !/[\r\n,]/.test(value) ? value : "";
 }
 
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+async function keyedHash(value: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(serviceRoleKey),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function durableRateLimited(scope: "ip" | "user" | "admin", subject: string, limit: number): Promise<boolean> {
-  const subjectHash = await sha256Hex("evu-recruit-rate-v1:" + scope + ":" + subject);
+  const subjectHash = await keyedHash("evu-recruit-rate-v1:" + scope + ":" + subject);
   const { data, error } = await sb.rpc("evu_recruit_rate_limit", {
     p_scope: scope,
     p_subject_hash: subjectHash,
@@ -298,7 +304,7 @@ async function reportSecurity(
   const ip = requestIp(req);
   if (!ip) return;
   try {
-    const reporterHash = await sha256Hex("evu-security-reporter-v1:" + ip);
+    const reporterHash = await keyedHash("evu-security-reporter-v1:" + ip);
     const safeAction = /^[a-z0-9_]{1,40}$/.test(action) ? action : "unknown";
     const response = await fetch(supabaseUrl + "/functions/v1/security-monitor", {
       method: "POST",
