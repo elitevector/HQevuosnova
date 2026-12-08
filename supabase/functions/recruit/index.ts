@@ -306,25 +306,16 @@ async function reportSecurity(
   try {
     const reporterHash = await keyedHash("evu-security-reporter-v1:" + ip);
     const safeAction = /^[a-z0-9_]{1,40}$/.test(action) ? action : "unknown";
-    const response = await fetch(supabaseUrl + "/functions/v1/security-monitor", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "apikey": serviceRoleKey,
-        "Authorization": "Bearer " + serviceRoleKey,
-      },
-      body: JSON.stringify({
+    const { error } = await sb.rpc("evu_security_report", {
+      p_report: {
         kind,
-        reporter_hash: reporterHash,
         action: safeAction,
         status: String(status),
         role: ["viewer", "reviewer", "owner"].includes(role) ? role : "",
-      }),
-      signal: AbortSignal.timeout(1800),
+      },
+      p_reporter_hash: reporterHash,
     });
-    if (!response.ok && response.status !== 204) {
-      console.warn("security monitor rejected recruit event", response.status);
-    }
+    if (error) console.warn("security report rejected", error.code || "unknown");
   } catch (_error) {
     // Monitoring must never change the result of the protected request.
   }
