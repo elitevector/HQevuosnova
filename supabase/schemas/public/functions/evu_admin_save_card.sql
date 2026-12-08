@@ -29,10 +29,7 @@ begin
   return rid;
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_save_card"(text, jsonb) TO PUBLIC, "anon", "authenticated";
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_save_card"(text, jsonb) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_admin_save_card"(text, jsonb) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_save_card"(text, jsonb) TO "postgres";
+REVOKE ALL ON FUNCTION "public"."evu_admin_save_card"(text, jsonb) FROM PUBLIC, "anon", "authenticated", "service_role";
