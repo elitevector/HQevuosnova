@@ -49,11 +49,8 @@ BEGIN
   DROP SCHEMA IF EXISTS net;
   CREATE EXTENSION pg_net WITH SCHEMA extensions;
 
-  -- pg_net creates a private server-side HTTP queue. Browser roles must not
-  -- inspect its contents or invoke outbound HTTP directly.
-  REVOKE ALL ON SCHEMA net FROM PUBLIC, anon, authenticated;
-  REVOKE ALL ON ALL TABLES IN SCHEMA net FROM PUBLIC, anon, authenticated;
-  REVOKE ALL ON ALL SEQUENCES IN SCHEMA net FROM PUBLIC, anon, authenticated;
-  REVOKE ALL ON ALL FUNCTIONS IN SCHEMA net FROM PUBLIC, anon, authenticated;
+  -- Supabase's managed grant_pg_net_access event trigger owns the
+  -- grants on net. The schema is not exposed through the Data API; anon and
+  -- authenticated are NOLOGIN roles. Do not fight those managed grants here.
 END;
 $$;
