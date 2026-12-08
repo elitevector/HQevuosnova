@@ -12,10 +12,6 @@ begin
   end if;
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_assert"(text) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_assert"(text) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_assert"(text) TO "postgres";
-
-REVOKE ALL ON FUNCTION "public"."evu_assert"(text) FROM PUBLIC, "anon", "authenticated";
+REVOKE ALL ON FUNCTION "public"."evu_assert"(text) FROM PUBLIC, "anon", "authenticated", "service_role";
