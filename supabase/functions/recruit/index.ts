@@ -550,7 +550,7 @@ async function readJsonBody(req: Request, maxBytes: number): Promise<{ body: Row
   return { body: parsed as Row, byteLength: total };
 }
 
-// Best-effort per-isolate throttling. Durable/global limits should additionally be enforced at the database/API gateway.
+// Secondary per-isolate guard; shared IP/user/admin limits are enforced in Postgres above.
 const requestWindows = new Map<string, { startedAt: number; count: number }>();
 const MAX_RATE_LIMIT_KEYS = 5000;
 
