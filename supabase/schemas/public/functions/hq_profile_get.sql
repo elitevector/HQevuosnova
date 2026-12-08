@@ -7,7 +7,7 @@ CREATE OR REPLACE FUNCTION public.hq_profile_get (
   SET search_path TO 'public', 'extensions'
   AS $function$
 declare me public.hq_profiles := public.hq_me(); t public.hq_profiles; selfv boolean; staff boolean; dir boolean;
-        prof jsonb; ev jsonb; vi jsonb; tid uuid;
+        prof jsonb; ev jsonb; vi jsonb; tid uuid; roster_visible boolean;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
@@ -17,7 +17,37 @@ begin
   selfv := t.id = me.id; dir := me.role = 'director'; staff := hq_level(me.role) >= 3;
   if t.role = 'admin' and not (selfv or dir) then return hq_err('not_found','Личное дело не найдено.'); end if;
 
-  prof := to_jsonb(t) - 'user_id' - 'code_id';
+  -- Match hq_roster access: hiding the roster must also hide direct UUID lookups.
+  -- Preserve self access and the existing elevated staff/admin access model.
+  if not selfv and not staff and me.role <> 'admin' then
+    select coalesce(s.roster_for_members, false) into roster_visible
+    from hq_settings s where s.id = 1;
+    if not coalesce(roster_visible, false) then
+      return hq_err('not_found','Личное дело не найдено.');
+    end if;
+  end if;
+
+  -- Explicit response allowlist prevents future profile columns from leaking
+  -- automatically through to_jsonb(t).
+  prof := jsonb_build_object(
+    'id', t.id,
+    'discord_id', t.discord_id,
+    'discord_name', t.discord_name,
+    'name', t.name,
+    'roblox', t.roblox,
+    'role', t.role,
+    'unit', t.unit,
+    'rank_id', t.rank_id,
+    'status', t.status,
+    'avatar_kind', t.avatar_kind,
+    'avatar_id', t.avatar_id,
+    'avatar_data', t.avatar_data,
+    'bio', t.bio,
+    'staff_notes', t.staff_notes,
+    'joined_at', t.joined_at,
+    'created_at', t.created_at,
+    'updated_at', t.updated_at
+  );
   if not (staff and not selfv) and not dir then prof := prof - 'staff_notes'; end if;
   if not (staff or selfv or me.role = 'admin') then prof := prof - 'discord_id' - 'discord_name'; end if;
   prof := prof || jsonb_build_object('rank', (select jsonb_build_object('id', r.id, 'name', r.name, 'color', r.color, 'sort', r.sort, 'unit', r.unit)
