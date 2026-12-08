@@ -15,7 +15,9 @@ DECLARE
   v_now timestamptz := clock_timestamp();
 BEGIN
   IF coalesce(p_scope, '') NOT IN ('ip', 'user', 'admin')
-    OR coalesce(p_subject_hash, '') !~ '^[a-f0-9]{64}
+    OR coalesce(p_subject_hash, '') !~ '^[a-f0-9]{64}$'
+    OR coalesce(p_limit, 0) < 1 OR coalesce(p_limit, 0) > 1000
+    OR coalesce(p_window_seconds, 0) < 1 OR coalesce(p_window_seconds, 0) > 3600 THEN
     RAISE EXCEPTION 'invalid rate limit parameters';
   END IF;
 
