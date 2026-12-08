@@ -48,5 +48,12 @@ BEGIN
   DROP EXTENSION pg_net;
   DROP SCHEMA IF EXISTS net;
   CREATE EXTENSION pg_net WITH SCHEMA extensions;
+
+  -- pg_net creates a private server-side HTTP queue. Browser roles must not
+  -- inspect its contents or invoke outbound HTTP directly.
+  REVOKE ALL ON SCHEMA net FROM PUBLIC, anon, authenticated;
+  REVOKE ALL ON ALL TABLES IN SCHEMA net FROM PUBLIC, anon, authenticated;
+  REVOKE ALL ON ALL SEQUENCES IN SCHEMA net FROM PUBLIC, anon, authenticated;
+  REVOKE ALL ON ALL FUNCTIONS IN SCHEMA net FROM PUBLIC, anon, authenticated;
 END;
 $$;
