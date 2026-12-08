@@ -27,8 +27,20 @@ begin
   if (select count(*) from hq_attempts where user_id = uid and not ok and at > now() - interval '15 minutes') >= 5 then
     return hq_err('locked','Слишком много неверных кодов. Подожди 15 минут.');
   end if;
+  -- Codes are stored as SHA-256 digests; reject malformed input before hashing.
+  if length(coalesce(p->>'code','')) > 40 then
+    insert into hq_attempts(user_id, ok) values (uid, false);
+    return hq_err('bad_code','Код недействителен, истёк или уже использован.');
+  end if;
   cn := upper(regexp_replace(coalesce(p->>'code',''), '[^A-Za-z0-9]', '', 'g'));
-  select * into c from hq_codes where code_norm = cn for update;
+  if length(cn) <> 12 then
+    insert into hq_attempts(user_id, ok) values (uid, false);
+    return hq_err('bad_code','Код недействителен, истёк или уже использован.');
+  end if;
+  select * into c
+  from hq_codes
+  where code_hash = encode(extensions.digest(cn, 'sha256'), 'hex')
+  for update;
   if c.id is null or c.revoked or c.uses >= c.max_uses or (c.expires_at is not null and c.expires_at <= now()) then
     insert into hq_attempts(user_id, ok) values (uid, false);
     return hq_err('bad_code','Код недействителен, истёк или уже использован.');
