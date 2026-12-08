@@ -16,10 +16,7 @@ begin
   on conflict (site, key) do update set value = excluded.value, updated_at = now();
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_save_text"(text, text, text, text) TO PUBLIC, "anon", "authenticated";
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_save_text"(text, text, text, text) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_admin_save_text"(text, text, text, text) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_save_text"(text, text, text, text) TO "postgres";
+REVOKE ALL ON FUNCTION "public"."evu_admin_save_text"(text, text, text, text) FROM PUBLIC, "anon", "authenticated", "service_role";
