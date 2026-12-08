@@ -33,7 +33,7 @@ begin
     return hq_err('bad_code','Код недействителен, истёк или уже использован.');
   end if;
   cn := upper(regexp_replace(coalesce(p->>'code',''), '[^A-Za-z0-9]', '', 'g'));
-  if length(cn) <> 12 then
+  if length(cn) <> 15 then
     insert into hq_attempts(user_id, ok) values (uid, false);
     return hq_err('bad_code','Код недействителен, истёк или уже использован.');
   end if;
