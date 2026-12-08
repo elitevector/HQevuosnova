@@ -11,10 +11,7 @@ begin
   delete from public.evu_sessions where token = t;
 end $function$;
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_logout"(text) TO PUBLIC, "anon", "authenticated";
 
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_logout"(text) TO "service_role";
 
 REVOKE ALL ON FUNCTION "public"."evu_admin_logout"(text) FROM "postgres";
-
-GRANT EXECUTE ON FUNCTION "public"."evu_admin_logout"(text) TO "postgres";
+REVOKE ALL ON FUNCTION "public"."evu_admin_logout"(text) FROM PUBLIC, "anon", "authenticated", "service_role";
