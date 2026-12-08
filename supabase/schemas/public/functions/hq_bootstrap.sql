@@ -7,10 +7,16 @@ CREATE OR REPLACE FUNCTION public.hq_bootstrap()
 declare c text;
 begin
   if exists (select 1 from hq_profiles where role = 'director') then return 'Директор уже создан, новый код не нужен.'; end if;
-  select code into c from hq_codes where role = 'director' and not revoked and uses < max_uses and (expires_at is null or expires_at > now()) limit 1;
-  if c is not null then return c; end if;
+  -- A hashed invite cannot be recovered. Revoke any previous unclaimed bootstrap
+  -- invites and issue a fresh one-time code to the authorized service caller.
+  update hq_codes set revoked = true
+  where role = 'director' and not revoked and uses < max_uses
+    and (expires_at is null or expires_at > now());
   c := hq_gen_code();
-  insert into hq_codes (code, code_norm, role, label, expires_at, created_by_name) values (c, replace(c, '-', ''), 'director', 'Первый директор', now() + interval '7 days', 'SQL');
+  insert into hq_codes (code, code_hash, role, label, expires_at, created_by_name)
+  values ('EVU-****-****-' || right(replace(c, '-', ''), 4),
+          encode(extensions.digest(replace(c, '-', ''), 'sha256'), 'hex'),
+          'director', 'Первый директор', now() + interval '7 days', 'SQL');
   return c;
 end $function$;
 
