@@ -64,7 +64,7 @@ HQ.boot("staff", function (ctx) {
           var rk = ctx.ranksById[c.rank_id];
           tb.append(h("tr", null, h("td", null, h("span", { class: "hq-code" }, c.code)), h("td", null, c.label || c.name_hint || "-"), h("td", null, HQ.ROLE[c.role] + (c.unit ? " | " + c.unit : "") + (rk ? " | " + rk.name : "")),
             h("td", null, h("span", { class: "hq-chip " + st[1] }, st[0])), h("td", null, HQ.fmt(c.created_at)),
-            h("td", null, h("div", { class: "hq-row" }, h("button", { class: "hq-link", type: "button", onclick: function () { copy(c.code); } }, "Копировать"),
+            h("td", null, h("div", { class: "hq-row" }, h("span", { class: "hq-note" }, "Полный код показан только при создании"),
               h("button", { class: "hq-link", type: "button", onclick: act(function () { return HQ.rpc("hq_code_revoke", { id: c.id, revoke: !c.revoked }).then(loadList); }) }, c.revoked ? "Вернуть" : "Отозвать"),
               h("button", { class: "hq-link", type: "button", onclick: act(function () { if (!confirm("Удалить код?")) return; return HQ.rpc("hq_code_revoke", { id: c.id, delete: true }).then(loadList); }) }, "Удалить")))));
         });
