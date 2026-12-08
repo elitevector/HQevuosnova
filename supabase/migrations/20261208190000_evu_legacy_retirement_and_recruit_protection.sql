@@ -276,6 +276,21 @@ BEGIN
 END;
 $function$;
 
+-- Keep browser/server report rate-limit state bounded under distributed abuse.
+CREATE INDEX IF NOT EXISTS evu_security_report_limits_window_idx
+  ON private.evu_security_report_limits (window_started_at);
+
+CREATE TABLE IF NOT EXISTS private.evu_security_maintenance (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  report_limits_cleanup_at timestamptz NOT NULL DEFAULT '-infinity'
+);
+INSERT INTO private.evu_security_maintenance (id)
+VALUES (true)
+ON CONFLICT (id) DO NOTHING;
+ALTER TABLE private.evu_security_maintenance ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE private.evu_security_maintenance
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.evu_security_report(
   p_report jsonb,
   p_reporter_hash text DEFAULT 'unknown'
@@ -288,6 +303,8 @@ AS $function$
 DECLARE
   v_kind text := p_report->>'kind';
   v_count integer;
+  v_global_count integer;
+  v_cleanup boolean := false;
   v_details jsonb;
   v_type text;
   v_severity text;
@@ -306,6 +323,47 @@ BEGIN
 
   IF coalesce(p_reporter_hash,'') !~ '^[a-f0-9]{64}$' THEN
     p_reporter_hash := 'unknown';
+  END IF;
+
+  -- Enforce a global cap before allocating one row per new reporter. This
+  -- prevents distributed report floods from growing the limits table without bound.
+  INSERT INTO private.evu_security_report_limits (
+    reporter_hash, event_type, window_started_at, request_count
+  )
+  VALUES (repeat('0', 64), 'global_' || v_kind, now(), 1)
+  ON CONFLICT (reporter_hash, event_type) DO UPDATE
+  SET
+    request_count = CASE
+      WHEN private.evu_security_report_limits.window_started_at < now() - interval '1 minute' THEN 1
+      ELSE private.evu_security_report_limits.request_count + 1
+    END,
+    window_started_at = CASE
+      WHEN private.evu_security_report_limits.window_started_at < now() - interval '1 minute' THEN now()
+      ELSE private.evu_security_report_limits.window_started_at
+    END
+  RETURNING request_count INTO v_global_count;
+
+  -- Run bounded cleanup at most once every five minutes, with a row lock
+  -- shared by all Edge Function instances.
+  UPDATE private.evu_security_maintenance
+  SET report_limits_cleanup_at = now()
+  WHERE id = true
+    AND report_limits_cleanup_at < now() - interval '5 minutes'
+  RETURNING true INTO v_cleanup;
+
+  IF coalesce(v_cleanup, false) THEN
+    DELETE FROM private.evu_security_report_limits
+    WHERE (reporter_hash, event_type) IN (
+      SELECT reporter_hash, event_type
+      FROM private.evu_security_report_limits
+      WHERE window_started_at < now() - interval '2 days'
+      ORDER BY window_started_at
+      LIMIT 500
+    );
+  END IF;
+
+  IF v_global_count > 60 THEN
+    RETURN false;
   END IF;
 
   INSERT INTO private.evu_security_report_limits (
