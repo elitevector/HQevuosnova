@@ -36,12 +36,26 @@ function cleanLocation(value: unknown): string {
 }
 
 async function hashReporter(req: Request): Promise<string> {
-  const rawIp =
-    req.headers.get("cf-connecting-ip") ??
-    (req.headers.get("x-forwarded-for") ?? "").split(",")[0] ??
-    "";
-  const material = rawIp.trim() || req.headers.get("user-agent") || "unknown";
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+  // Trust only the gateway-provided Cloudflare address. X-Forwarded-For and
+  // User-Agent can be supplied by a caller and must not control rate-limit identity.
+  const candidate = (req.headers.get("cf-connecting-ip") ?? "").trim();
+  const trustedIp = candidate && candidate.length <= 80 && !/[\\r\\n,]/.test(candidate)
+    ? candidate
+    : "unknown";
+
+  // HMAC prevents offline recovery of IP addresses from stored reporter hashes.
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(SERVICE_ROLE_KEY),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const digest = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode("evu-security-reporter-v1:" + trustedIp),
+  );
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
