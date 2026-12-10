@@ -39,7 +39,7 @@ async function hashReporter(req: Request): Promise<string> {
   // Trust only the gateway-provided Cloudflare address. X-Forwarded-For and
   // User-Agent can be supplied by a caller and must not control rate-limit identity.
   const candidate = (req.headers.get("cf-connecting-ip") ?? "").trim();
-  const trustedIp = candidate && candidate.length <= 80 && !/[\\r\\n,]/.test(candidate)
+  const trustedIp = candidate && candidate.length <= 80 && !/[\r\n,]/.test(candidate)
     ? candidate
     : "unknown";
 
