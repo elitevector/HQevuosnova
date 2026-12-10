@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION public.hq_update_own (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); st public.hq_settings; k text; d text; aid uuid; tid uuid; tgt public.hq_profiles;
+declare me public.hq_profiles := public.hq_me(); st public.hq_settings; k text; d text; aid uuid; tid uuid; tgt public.hq_profiles; fields jsonb := '[]'::jsonb;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
@@ -42,6 +42,20 @@ begin
       if d !~ '^https://[^\s]+$' or length(d) > 500 then return hq_err('bad_avatar','Нужна ссылка https:// на картинку.'); end if;
       update hq_profiles set avatar_kind = 'url', avatar_id = null, avatar_data = d, updated_at = now() where id = tgt.id;
     else return hq_err('bad_avatar','Неизвестный тип аватарки.'); end if;
+  end if;
+  if p ? 'bio' then fields := fields || jsonb_build_array('bio'); end if;
+  if p ? 'avatar_kind' then fields := fields || jsonb_build_array('avatar_kind'); end if;
+  if jsonb_array_length(fields) > 0 then
+    perform hq_logw(
+      me.name,
+      case
+        when tgt.id = me.id then 'profile_self_edit'
+        when me.role = 'director' then 'profile_edit'
+        else 'profile_avatar_reset'
+      end,
+      tgt.name,
+      jsonb_build_object('fields', fields)
+    );
   end if;
   return jsonb_build_object('ok', true);
 end $function$;
