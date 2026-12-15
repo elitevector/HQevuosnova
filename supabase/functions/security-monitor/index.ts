@@ -95,13 +95,13 @@ Deno.serve(async (req: Request) => {
   }
   const contentLength = Number(req.headers.get("content-length") || "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    return new Response("Payload too large", { status: 413 });
+    return new Response("Payload too large", { status: 413, headers: corsHeaders(origin) });
   }
 
   let raw = "";
   try {
     const reader = req.body?.getReader();
-    if (!reader) return new Response("Empty body", { status: 400 });
+    if (!reader) return new Response("Empty body", { status: 400, headers: corsHeaders(origin) });
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
@@ -122,17 +122,17 @@ Deno.serve(async (req: Request) => {
     }
     raw = new TextDecoder().decode(joined);
   } catch {
-    return new Response("Invalid body", { status: 400 });
+    return new Response("Invalid body", { status: 400, headers: corsHeaders(origin) });
   }
 
   let input: Record<string, unknown>;
   try {
     input = JSON.parse(raw);
   } catch {
-    return new Response("Invalid JSON", { status: 400 });
+    return new Response("Invalid JSON", { status: 400, headers: corsHeaders(origin) });
   }
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    return new Response("Invalid report", { status: 400 });
+    return new Response("Invalid report", { status: 400, headers: corsHeaders(origin) });
   }
 
   const kind = String(input.kind || "");
@@ -154,7 +154,7 @@ Deno.serve(async (req: Request) => {
     const rpc = String(input.rpc || "");
     const status = String(input.status || "");
     if (!RPC_CODES.has(code) || !/^hq_[a-z0-9_]{2,64}$/.test(rpc) || !["400", "404", "422"].includes(status)) {
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
     }
     report = { kind, code, rpc, status };
   } else {
