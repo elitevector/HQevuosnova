@@ -6,13 +6,13 @@ CREATE OR REPLACE FUNCTION public.hq_guard (
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO 'public', 'extensions'
+SET search_path TO 'pg_catalog'
 AS $function$
 DECLARE
   w timestamptz := to_timestamp(floor(extract(epoch from now()) / 60) * 60);
   c integer;
 BEGIN
-  IF b_name IS NULL OR b_name NOT IN ('read','write','claim') OR lim < 1 OR lim > 120 THEN
+  IF b_name IS NULL OR b_name NOT IN ('read','write','claim') OR lim IS NULL OR lim < 1 OR lim > 120 THEN
     RETURN public.hq_err('bad_request','Некорректная операция.');
   END IF;
   IF p IS NOT NULL AND octet_length(p::text) > 120000 THEN
