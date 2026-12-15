@@ -29,6 +29,9 @@ begin
     ka := pt->>'avatar_kind';
     th := coalesce(nullif(pt->>'avatar_thumb',''), case when pt->>'avatar_data' is not distinct from t.avatar_data then t.avatar_thumb else '' end, '');
     if ka is null or ka not in ('none','preset','upload','url') then return hq_err('bad_request','Неизвестный тип аватарки.'); end if;
+    if ka = 'preset' and not exists (
+      select 1 from hq_avatars a where a.id = nullif(pt->>'avatar_id','')::uuid
+    ) then return hq_err('bad_avatar','Такой аватарки нет.'); end if;
     if ka = 'upload' and (
       coalesce(pt->>'avatar_data','') !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$'
       or length(coalesce(pt->>'avatar_data','')) > 40000
