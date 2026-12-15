@@ -83,10 +83,22 @@ begin
   -- A member may view only violations explicitly linked to their profile.
   -- Roblox names supplied during claim are not proof of account ownership.
   if selfv then
-    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', v.id, 'roblox', v.roblox, 'profile_id', v.profile_id,
+      'rule', v.rule, 'description', v.description, 'severity', v.severity,
+      'status', v.status, 'evidence_url', v.evidence_url,
+      'created_by_name', v.created_by_name, 'created_at', v.created_at,
+      'resolved_at', v.resolved_at, 'resolved_by_name', v.resolved_by_name
+    ) order by v.created_at desc), '[]'::jsonb) into vi
     from (select v.* from hq_violations v where v.profile_id = t.id order by v.created_at desc limit 500) v;
   elsif me.role in ('admin','director') then
-    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', v.id, 'roblox', v.roblox, 'profile_id', v.profile_id,
+      'rule', v.rule, 'description', v.description, 'severity', v.severity,
+      'status', v.status, 'evidence_url', v.evidence_url,
+      'created_by_name', v.created_by_name, 'created_at', v.created_at,
+      'resolved_at', v.resolved_at, 'resolved_by_name', v.resolved_by_name
+    ) order by v.created_at desc), '[]'::jsonb) into vi
     from (
       select v.* from hq_violations v
       where v.profile_id = t.id or (t.roblox <> '' and lower(v.roblox) = lower(t.roblox))
