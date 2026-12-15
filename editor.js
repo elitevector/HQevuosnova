@@ -87,7 +87,8 @@ HQ.boot("director", function (ctx) {
           list.append(h("button", { type: "button", class: "hq-mc", onclick: function () { load(x.id); } }, HQ.avatar(x, ctx.avatars, 44), h("span", null, h("b", null, x.name), h("small", null, HQ.ROLE[x.role] + (x.roblox ? " | " + x.roblox : "")))));
         });
       }
-      pick.replaceChildren(h("div", { class: "hq-filters" }, q), list); draw();
+      pick.replaceChildren(r.truncated ? h("p", { class: "hq-note" }, "В выборке первые 1000 личных дел. Для старых записей используй поиск по точному имени или ID.") : null,
+        h("div", { class: "hq-filters" }, q), list); draw();
       var m = location.hash.match(/p=([0-9a-f-]{36})/i); if (m) load(m[1]);
     }, function (e) { pick.replaceChildren(h("p", { class: "hq-err" }, e.message)); });
 
