@@ -35,8 +35,8 @@ begin
       d := coalesce(p->>'avatar_data','');
       th := coalesce(p->>'avatar_thumb','');
       if not coalesce(st.allow_upload, false) and me.role <> 'director' then return hq_err('forbidden','Загрузка аватарок отключена.'); end if;
-      if d !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$' or length(d) > 40000
-         or th !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$' or length(th) > 4000 then
+      if d !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$' or length(d) > 40000
+         or th !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$' or length(th) > 4000 then
         return hq_err('bad_avatar','Нужна картинка и JPEG-миниатюра допустимого размера.');
       end if;
       update hq_profiles set avatar_kind = 'upload', avatar_id = null, avatar_data = d, avatar_thumb = th, updated_at = now() where id = tgt.id;
