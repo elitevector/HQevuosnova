@@ -29,9 +29,9 @@ begin
     ka := pt->>'avatar_kind';
     if ka is null or ka not in ('none','preset','upload','url') then return hq_err('bad_request','Неизвестный тип аватарки.'); end if;
     if ka = 'upload' and (
-      coalesce(pt->>'avatar_data','') !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$'
+      coalesce(pt->>'avatar_data','') !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$'
       or length(coalesce(pt->>'avatar_data','')) > 40000
-      or coalesce(pt->>'avatar_thumb','') !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$'
+      or coalesce(pt->>'avatar_thumb','') !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$'
       or length(coalesce(pt->>'avatar_thumb','')) > 4000
     ) then return hq_err('bad_avatar','Нужна картинка и JPEG-миниатюра допустимого размера.'); end if;
     if ka = 'url' and not public.hq_ok_image_url(coalesce(pt->>'avatar_data','')) then
