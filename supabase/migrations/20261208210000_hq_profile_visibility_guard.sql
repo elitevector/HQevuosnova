@@ -1,6 +1,99 @@
--- Close the direct UUID lookup path when the member roster is hidden.
--- Also use an explicit profile field allowlist so new columns do not become API output.
-CREATE OR REPLACE FUNCTION public.hq_profile_get (
+-- Keep the public hq_profile_get wrapper intact: it performs authentication,
+-- rate limiting, and safe error handling before calling this private implementation.
+-- Harden the input validator and shared limiter, then replace only the implementation.
+CREATE OR REPLACE FUNCTION public.hq_bad_input (
+  o jsonb,
+  d integer DEFAULT 0
+)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path TO 'pg_catalog'
+AS $function$
+DECLARE
+  k text;
+  v jsonb;
+  t text;
+  s text;
+  uu text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+BEGIN
+  IF o IS NULL THEN RETURN false; END IF;
+  IF jsonb_typeof(o) <> 'object' THEN RETURN true; END IF;
+  FOR k, v IN SELECT key, value FROM jsonb_each(o) LOOP
+    t := jsonb_typeof(v);
+    IF t = 'null' THEN CONTINUE; END IF;
+    s := v #>> '{}';
+    IF k = 'id' OR k ~ '_id$' THEN
+      IF t <> 'string' OR (s <> '' AND s !~* uu) THEN RETURN true; END IF;
+    ELSIF k = 'medal_ids' THEN
+      IF t <> 'array' THEN RETURN true; END IF;
+      IF EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(v) x WHERE x !~* uu
+      ) THEN RETURN true; END IF;
+    ELSIF k IN ('count','days','sort','severity','tier','limit','max_uses','expires_days') THEN
+      IF t NOT IN ('number','string') OR (s <> '' AND s !~ '^-?[0-9]{1,9}$') THEN RETURN true; END IF;
+    ELSIF k IN ('joined_at','issued_at','expires_at') THEN
+      IF t <> 'string' OR (s <> '' AND s !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9:.+Z-]{1,30})?$') THEN RETURN true; END IF;
+    ELSIF k IN ('lock_name','revoke','delete','all','reset','visible','revoked','allow_upload','allow_url','roster_for_members') THEN
+      IF t <> 'boolean' AND NOT (t = 'string' AND s IN ('true','false')) THEN RETURN true; END IF;
+    ELSIF k IN ('row','patch','event') THEN
+      IF t <> 'object' OR d >= 1 THEN RETURN true; END IF;
+      IF public.hq_bad_input(v, d + 1) THEN RETURN true; END IF;
+    END IF;
+  END LOOP;
+  RETURN false;
+END
+$function$;
+
+GRANT EXECUTE ON FUNCTION "public"."hq_bad_input"(jsonb, integer) TO "service_role";
+REVOKE ALL ON FUNCTION "public"."hq_bad_input"(jsonb, integer) FROM "postgres";
+GRANT EXECUTE ON FUNCTION "public"."hq_bad_input"(jsonb, integer) TO "postgres";
+REVOKE ALL ON FUNCTION "public"."hq_bad_input"(jsonb, integer) FROM PUBLIC, "anon", "authenticated";
+
+CREATE OR REPLACE FUNCTION public.hq_guard (
+  b_name text,
+  lim integer,
+  p jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog'
+AS $function$
+DECLARE
+  w timestamptz := to_timestamp(floor(extract(epoch from now()) / 60) * 60);
+  c integer;
+BEGIN
+  IF b_name IS NULL OR b_name NOT IN ('read','write','claim') OR lim IS NULL OR lim < 1 OR lim > 120 THEN
+    RETURN public.hq_err('bad_request','Некорректная операция.');
+  END IF;
+  IF p IS NOT NULL AND octet_length(p::text) > 120000 THEN
+    RETURN public.hq_err('too_large','Слишком большой запрос.');
+  END IF;
+  INSERT INTO public.hq_rl (user_id, bucket, win, n)
+  VALUES (auth.uid(), b_name, w, 1)
+  ON CONFLICT (user_id, bucket, win)
+  DO UPDATE SET n = public.hq_rl.n + 1
+  RETURNING n INTO c;
+  IF random() < 0.02 THEN
+    DELETE FROM public.hq_rl WHERE win < now() - interval '2 hours';
+  END IF;
+  IF c > lim THEN
+    RETURN public.hq_err('rate_limited','Слишком много запросов. Подожди минуту и повтори.');
+  END IF;
+  IF public.hq_bad_input(p) THEN
+    RETURN public.hq_err('bad_request','Некорректные данные запроса.');
+  END IF;
+  RETURN NULL;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION "public"."hq_guard"(text, integer, jsonb)
+  FROM PUBLIC, "anon", "authenticated", "service_role";
+GRANT EXECUTE ON FUNCTION "public"."hq_guard"(text, integer, jsonb) TO "postgres";
+GRANT EXECUTE ON FUNCTION "public"."hq_guard"(text, integer, jsonb) TO "service_role";
+
+CREATE OR REPLACE FUNCTION public.hq_profile_get_impl (
   p jsonb DEFAULT '{}'::jsonb
 )
   RETURNS jsonb
@@ -43,7 +136,12 @@ begin
     'status', t.status,
     'avatar_kind', t.avatar_kind,
     'avatar_id', t.avatar_id,
-    'avatar_data', t.avatar_data,
+    'avatar_data', case
+      when selfv or dir then t.avatar_data
+      when t.avatar_kind = 'upload' then coalesce(nullif(t.avatar_thumb,''),'')
+      else t.avatar_data
+    end,
+    'avatar_thumb', t.avatar_thumb,
     'bio', t.bio,
     'staff_notes', t.staff_notes,
     'joined_at', t.joined_at,
@@ -65,23 +163,43 @@ begin
         'medal', (select jsonb_build_object('name', m.name, 'glyph', m.glyph, 'color', m.color, 'image_url', m.image_url, 'tier', m.tier, 'description', m.description) from hq_medals m where m.id = e.medal_id),
         'ptype', (select jsonb_build_object('name', x.name, 'color', x.color) from hq_punish_types x where x.id = e.punish_id))
       order by e.issued_at desc), '[]'::jsonb) into ev
-    from hq_events e
-    where e.profile_id = t.id
-      and (dir
-           or (selfv and e.kind <> 'staff_note')
-           or (staff and not selfv)
-           or (not selfv and not staff and e.kind in ('join','promotion','demotion','medal','note') and not e.revoked));
+    from (
+      select e.* from hq_events e
+      where e.profile_id = t.id
+        and (dir
+             or (selfv and e.kind <> 'staff_note')
+             or (staff and not selfv)
+             or (not selfv and not staff and e.kind in ('join','promotion','demotion','medal','note') and not e.revoked))
+      order by e.issued_at desc
+      limit 500
+    ) e;
   end if;
 
   -- A member may view only violations explicitly linked to their profile.
   -- Roblox names supplied during claim are not proof of account ownership.
   if selfv then
-    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
-    from hq_violations v where v.profile_id = t.id;
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', v.id, 'roblox', v.roblox, 'profile_id', v.profile_id,
+      'rule', v.rule, 'description', v.description, 'severity', v.severity,
+      'status', v.status, 'evidence_url', v.evidence_url,
+      'created_by_name', v.created_by_name, 'created_at', v.created_at,
+      'resolved_at', v.resolved_at, 'resolved_by_name', v.resolved_by_name
+    ) order by v.created_at desc), '[]'::jsonb) into vi
+    from (select v.* from hq_violations v where v.profile_id = t.id order by v.created_at desc limit 500) v;
   elsif me.role in ('admin','director') then
-    select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
-    from hq_violations v
-    where v.profile_id = t.id or (t.roblox <> '' and lower(v.roblox) = lower(t.roblox));
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', v.id, 'roblox', v.roblox, 'profile_id', v.profile_id,
+      'rule', v.rule, 'description', v.description, 'severity', v.severity,
+      'status', v.status, 'evidence_url', v.evidence_url,
+      'created_by_name', v.created_by_name, 'created_at', v.created_at,
+      'resolved_at', v.resolved_at, 'resolved_by_name', v.resolved_by_name
+    ) order by v.created_at desc), '[]'::jsonb) into vi
+    from (
+      select v.* from hq_violations v
+      where v.profile_id = t.id or (t.roblox <> '' and lower(v.roblox) = lower(t.roblox))
+      order by v.created_at desc
+      limit 500
+    ) v;
   else
     vi := '[]'::jsonb;
   end if;
@@ -92,3 +210,7 @@ begin
       'promote', hq_level(me.role) >= 4 and t.role <> 'admin' and (dir or hq_level(t.role) < hq_level(me.role)),
       'self', selfv));
 end $function$;
+
+REVOKE ALL ON FUNCTION "public"."hq_profile_get_impl"(jsonb)
+  FROM PUBLIC, "anon", "authenticated", "service_role";
+GRANT EXECUTE ON FUNCTION "public"."hq_profile_get_impl"(jsonb) TO "postgres";
