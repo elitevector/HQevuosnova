@@ -162,8 +162,9 @@ HQ.boot("member", function (ctx) {
     var picker = HQ.avatarPicker(ctx, p, { upload: ctx.settings.allow_upload || me.role === "director", url: ctx.settings.allow_url || me.role === "director" });
     var f = h("div", { class: "hq-form" }, picker.el, h("label", null, h("span", { class: "hq-lbl" }, "О себе"), bio),
       h("div", { class: "hq-row" }, h("button", { class: "btn solid sm", type: "button", onclick: act(function () {
-        var v = picker.get();
-        return HQ.rpc("hq_update_own", { bio: bio.value, avatar_kind: v.avatar_kind, avatar_id: v.avatar_id, avatar_data: v.avatar_data, avatar_thumb: v.avatar_thumb }).then(function () { return HQ.reloadCtx(ctx); }).then(function () { Object.assign(me, ctx.me); show(p.id); });
+        return picker.ready().then(function (v) {
+          return HQ.rpc("hq_update_own", { bio: bio.value, avatar_kind: v.avatar_kind, avatar_id: v.avatar_id, avatar_data: v.avatar_data, avatar_thumb: v.avatar_thumb });
+        }).then(function () { return HQ.reloadCtx(ctx); }).then(function () { Object.assign(me, ctx.me); show(p.id); });
       }, "Сохранено") }, "Сохранить"), h("button", { class: "btn sm dim", type: "button", onclick: function () { tools.replaceChildren(); } }, "Отмена")));
     panel(tools, "Аватар и описание", f);
   }
