@@ -1,0 +1,30 @@
+CREATE OR REPLACE FUNCTION public.hq_init (
+  p jsonb DEFAULT '{}'::jsonb
+)
+  RETURNS jsonb
+  LANGUAGE plpgsql
+  SECURITY DEFINER
+  SET search_path TO 'public', 'extensions'
+  AS $function$
+declare me public.hq_profiles := public.hq_me(); st public.hq_settings;
+begin
+  if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  select * into st from hq_settings where id = 1;
+  return jsonb_build_object('ok', true,
+    'me', case when me.id is null then null else to_jsonb(me) - 'user_id' - 'staff_notes' end,
+    'settings', to_jsonb(st) - 'id',
+    'ranks', coalesce((select jsonb_agg(to_jsonb(r) order by r.unit, r.sort) from hq_ranks r), '[]'),
+    'medals', coalesce((select jsonb_agg(to_jsonb(m) order by m.sort, m.name) from hq_medals m), '[]'),
+    'punish', coalesce((select jsonb_agg(to_jsonb(x) order by x.sort, x.name) from hq_punish_types x), '[]'),
+    'avatars', coalesce((select jsonb_agg(to_jsonb(a) order by a.sort, a.name) from hq_avatars a), '[]'));
+end $function$;
+
+GRANT EXECUTE ON FUNCTION "public"."hq_init"(jsonb) TO "authenticated";
+
+GRANT EXECUTE ON FUNCTION "public"."hq_init"(jsonb) TO "service_role";
+
+REVOKE ALL ON FUNCTION "public"."hq_init"(jsonb) FROM "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."hq_init"(jsonb) TO "postgres";
+
+REVOKE ALL ON FUNCTION "public"."hq_init"(jsonb) FROM PUBLIC, "anon";
