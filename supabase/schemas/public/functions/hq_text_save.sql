@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_text_save (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me();
+declare g jsonb; me public.hq_profiles := public.hq_me();
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if length(coalesce(p->>'key','')) not between 1 and 100 or length(coalesce(p->>'value','')) > 5000 then return hq_err('bad_request','Слишком длинный текст.'); end if;
   if coalesce((p->>'reset')::boolean, false) then delete from evu_texts where site = 'hq' and key = p->>'key';
