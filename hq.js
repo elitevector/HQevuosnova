@@ -112,7 +112,7 @@
     // Implicit token callbacks are intentionally not accepted. OAuth must use PKCE.
   }
   function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
-  var refreshInFlight = null;
+  var refreshInFlight = null, loginInFlight = false;
   async function token() {
     var s = sget(); if (!s || typeof s.access_token !== "string") return null;
     if (Number(s.expires_at) - Math.floor(Date.now() / 1000) > 60) return s.access_token;
@@ -205,6 +205,8 @@
   }
   async function login() {
     if (!API) { toast("Впиши SUPABASE_URL и SUPABASE_ANON_KEY в config.js", true); return; }
+    if (loginInFlight) return;
+    loginInFlight = true;
     try {
       if (!window.crypto || !crypto.subtle || !crypto.getRandomValues) throw new Error("Браузер не поддерживает безопасный PKCE-вход.");
       var random = new Uint8Array(32);
@@ -221,13 +223,20 @@
       authorize.searchParams.set("code_challenge_method", "s256");
       location.assign(authorize.toString());
     } catch (e) {
+      loginInFlight = false;
       try { sessionStorage.removeItem(PKCE_KEY); } catch (ignore) {}
       toast(e && e.message ? e.message : "Не удалось начать безопасный вход.", true);
     }
   }
   async function logout() {
-    // Сначала локально удаляем токены: даже при сетевой ошибке браузер больше не использует сессию.
-    var s = sget(); sset(null);
+    // Refresh shortly-expiring sessions before revocation so the server can invalidate the latest token.
+    var s = sget();
+    try {
+      var freshToken = await token();
+      if (freshToken) { s = sget() || s; if (s) s.access_token = freshToken; }
+    } catch (e) {}
+    // Clear local tokens before the network call so this tab is signed out even if the request fails.
+    sset(null);
     // Отзываем refresh-сессию на стороне Supabase, а не только забываем её в этом браузере.
     if (s && s.access_token && API) {
       try { await fetch(API + "/auth/v1/logout", { method: "POST", headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + s.access_token } }); } catch (e) {}
