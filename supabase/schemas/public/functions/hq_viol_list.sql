@@ -6,14 +6,16 @@ CREATE OR REPLACE FUNCTION public.hq_viol_list (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); q text := lower(btrim(coalesce(p->>'q','')));
+declare me public.hq_profiles := public.hq_me(); q text := lower(btrim(coalesce(p->>'q',''))); st text := nullif(p->>'status','');
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
   if me.id is null or me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
+  if length(q) > 80 then return hq_err('bad_request','Поисковый запрос слишком длинный (максимум 80 символов).'); end if;
+  if st is not null and st not in ('open','appealed','resolved') then return hq_err('bad_request','Неизвестный статус.'); end if;
   return jsonb_build_object('ok', true, 'items', coalesce((
     select jsonb_agg(to_jsonb(v) order by v.created_at desc) from (
-      select * from hq_violations where (nullif(p->>'status','') is null or status = p->>'status')
-        and (q = '' or lower(roblox) like '%' || q || '%' or lower(rule) like '%' || q || '%')
+      select * from hq_violations where (st is null or status = st)
+        and (q = '' or position(q in lower(roblox)) > 0 or position(q in lower(rule)) > 0)
       order by created_at desc limit 500) v), '[]'));
 end $function$;
 
