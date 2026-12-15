@@ -32,6 +32,8 @@ ALTER TABLE "public"."hq_profiles"
   ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX hq_profiles_role_idx ON public.hq_profiles USING btree (ROLE);
+CREATE INDEX IF NOT EXISTS hq_profiles_avatar_id_idx ON public.hq_profiles (avatar_id) WHERE avatar_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_profiles_rank_id_idx ON public.hq_profiles (rank_id) WHERE rank_id IS NOT NULL;
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."hq_profiles" TO "service_role";
 
