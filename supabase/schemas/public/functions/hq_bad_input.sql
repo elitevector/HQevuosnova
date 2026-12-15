@@ -5,7 +5,7 @@ CREATE OR REPLACE FUNCTION public.hq_bad_input (
 RETURNS boolean
 LANGUAGE plpgsql
 IMMUTABLE
-SET search_path TO 'public', 'extensions'
+SET search_path TO 'pg_catalog'
 AS $function$
 DECLARE
   k text;
@@ -23,7 +23,8 @@ BEGIN
     IF k = 'id' OR k ~ '_id$' THEN
       IF t <> 'string' OR (s <> '' AND s !~* uu) THEN RETURN true; END IF;
     ELSIF k = 'medal_ids' THEN
-      IF t <> 'array' OR EXISTS (
+      IF t <> 'array' THEN RETURN true; END IF;
+      IF EXISTS (
         SELECT 1 FROM jsonb_array_elements_text(v) x WHERE x !~* uu
       ) THEN RETURN true; END IF;
     ELSIF k IN ('count','days','sort','severity','tier','limit','max_uses','expires_days') THEN
@@ -33,7 +34,8 @@ BEGIN
     ELSIF k IN ('lock_name','revoke','delete','all','reset','visible','revoked','allow_upload','allow_url','roster_for_members') THEN
       IF t <> 'boolean' AND NOT (t = 'string' AND s IN ('true','false')) THEN RETURN true; END IF;
     ELSIF t = 'object' AND k IN ('row','patch','event') THEN
-      IF d >= 1 OR public.hq_bad_input(v, d + 1) THEN RETURN true; END IF;
+      IF d >= 1 THEN RETURN true; END IF;
+      IF public.hq_bad_input(v, d + 1) THEN RETURN true; END IF;
     END IF;
   END LOOP;
   RETURN false;
