@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_revoke (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); e public.hq_events; t public.hq_profiles; rv boolean := coalesce((p->>'revoke')::boolean, true);
+declare g jsonb; me public.hq_profiles := public.hq_me(); e public.hq_events; t public.hq_profiles; rv boolean := coalesce((p->>'revoke')::boolean, true);
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
   if hq_level(me.role) < 3 then return hq_err('forbidden','Для этого нужна роль офицера или выше.'); end if;
   select * into e from hq_events where id = nullif(p->>'event_id','')::uuid;
