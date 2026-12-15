@@ -14,6 +14,17 @@
       if (k === "class") e.className = v;
       else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), v);
       else if (k === "dataset") for (var d in v) e.dataset[d] = v[d];
+      else if (k === "style" && typeof v === "string") {
+        // Не создаём inline style-атрибуты: строгий CSP их блокирует. Меняем только отдельные CSSOM-свойства.
+        v.split(";").forEach(function (decl) {
+          var at = decl.indexOf(":");
+          if (at < 1) return;
+          var prop = decl.slice(0, at).trim(), value = decl.slice(at + 1).trim();
+          if (!/^(--[a-z0-9_-]+|[a-z][a-z0-9-]*)$/i.test(prop) ||
+              !value || /[{};]/.test(value) || /url\s*\(|expression\s*\(|@import/i.test(value)) return;
+          e.style.setProperty(prop, value);
+        });
+      }
       else if (k === "list" || k === "for" || k === "viewBox" || k === "role" || k.indexOf("aria-") === 0) e.setAttribute(k, v);
       else e[k] = v;
     }
