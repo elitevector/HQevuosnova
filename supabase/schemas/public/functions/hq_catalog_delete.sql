@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_catalog_delete (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); tb text := p->>'table'; rid uuid := nullif(p->>'id','')::uuid;
+declare g jsonb; me public.hq_profiles := public.hq_me(); tb text := p->>'table'; rid uuid := nullif(p->>'id','')::uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if tb = 'ranks' then delete from hq_ranks where id = rid;
   elsif tb = 'medals' then delete from hq_medals where id = rid;
