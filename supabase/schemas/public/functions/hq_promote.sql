@@ -18,6 +18,7 @@ begin
   if nr.id is null then return hq_err('bad_request','Выбери звание.'); end if;
   select * into orr from hq_ranks where id = t.rank_id;
   u := coalesce(nullif(btrim(p->>'unit'), ''), t.unit);
+  if nr.unit <> '' and nr.unit <> u then return hq_err('bad_request','Звание не относится к выбранному подразделению.'); end if;
   kind := case when orr.id is null or nr.sort >= orr.sort then 'promotion' else 'demotion' end;
   update hq_profiles set rank_id = nr.id, unit = left(u, 40), updated_at = now() where id = t.id;
   insert into hq_events (profile_id, kind, title, body, issued_by, issued_by_name)
