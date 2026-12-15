@@ -12,6 +12,7 @@ CREATE TABLE "public"."hq_profiles" (
   "avatar_kind"  text                     NOT NULL DEFAULT 'none'::text,
   "avatar_id"    uuid,
   "avatar_data"  text                     NOT NULL DEFAULT ''::text,
+  "avatar_thumb" text                     NOT NULL DEFAULT ''::text,
   "bio"          text                     NOT NULL DEFAULT ''::text,
   "staff_notes"  text                     NOT NULL DEFAULT ''::text,
   "code_id"      uuid,
