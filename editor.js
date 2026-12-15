@@ -123,9 +123,11 @@ HQ.boot("director", function (ctx) {
           h("div", { class: "hq-grid2" }, lbl("Статус", f.status), lbl("В штабе с", f.joined_at)),
           lbl("Аватарка", picker.el), lbl("О себе", f.bio), lbl("Закрытые заметки командования", f.staff_notes),
           h("div", { class: "hq-row" }, h("button", { class: "btn solid", type: "button", onclick: act(function () {
-            var v = picker.get(), patch = { name: f.name.value, roblox: f.roblox.value, discord_name: f.discord_name.value, role: f.role.value, unit: f.unit.value, rank_id: f.rank_id.value || null, status: f.status.value,
-              joined_at: f.joined_at.value ? f.joined_at.value + "T12:00:00Z" : null, bio: f.bio.value, staff_notes: f.staff_notes.value, avatar_kind: v.avatar_kind, avatar_id: v.avatar_id, avatar_data: v.avatar_data, avatar_thumb: v.avatar_thumb };
-            return HQ.rpc("hq_profile_update", { id: p.id, patch: patch });
+            return picker.ready().then(function (v) {
+              var patch = { name: f.name.value, roblox: f.roblox.value, discord_name: f.discord_name.value, role: f.role.value, unit: f.unit.value, rank_id: f.rank_id.value || null, status: f.status.value,
+                joined_at: f.joined_at.value ? f.joined_at.value + "T12:00:00Z" : null, bio: f.bio.value, staff_notes: f.staff_notes.value, avatar_kind: v.avatar_kind, avatar_id: v.avatar_id, avatar_data: v.avatar_data, avatar_thumb: v.avatar_thumb };
+              return HQ.rpc("hq_profile_update", { id: p.id, patch: patch });
+            });
           }, "Дело сохранено") }, "Сохранить дело"), h("a", { class: "btn sm dim", href: "app.html#p=" + p.id }, "Посмотреть как есть"))),
         h("h2", { class: "hq-sec" }, "История дела (можно править и удалять любые записи)"), evBox);
       drawEvents(r.events);
