@@ -109,7 +109,12 @@
       return false;
     }
 
-    // Implicit token callbacks are intentionally not accepted. OAuth must use PKCE.
+    // Implicit token callbacks are intentionally not accepted. Remove any legacy tokens
+    // from the address bar without ever persisting or using them.
+    if (/(?:access_token|refresh_token|error_description)=/.test(location.hash)) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    return false;
   }
   function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
   var refreshInFlight = null, loginInFlight = false;
