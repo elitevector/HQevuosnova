@@ -315,20 +315,69 @@
       fr.readAsDataURL(file);
     });
   }
-  // prof: {name, avatar_kind, avatar_id, avatar_data}; opts: {upload, url}. Возвращает {el, get()}
+  // Превращает уже сохранённую картинку в компактную JPEG-миниатюру для старых профилей.
+  function thumbnailFromDataUrl(data) {
+    return new Promise(function (resolve, reject) {
+      if (typeof data !== "string" || data.length > 40000 ||
+          !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+        return reject(new Error("Старая аватарка имеет неподдерживаемый формат. Выбери её заново."));
+      }
+      var img = new Image();
+      img.onerror = function () { reject(new Error("Не удалось прочитать старую аватарку. Выбери её заново.")); };
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth || img.width, hgt = img.naturalHeight || img.height;
+          if (!w || !hgt || w > 8192 || hgt > 8192 || w * hgt > 16000000) {
+            return reject(new Error("Разрешение старой аватарки превышает допустимое."));
+          }
+          var c = document.createElement("canvas"); c.width = c.height = 56;
+          var ctx = c.getContext("2d");
+          if (!ctx) return reject(new Error("Браузер не смог создать миниатюру."));
+          var m = Math.min(w, hgt);
+          ctx.drawImage(img, (w - m) / 2, (hgt - m) / 2, m, m, 0, 0, 56, 56);
+          var q = 0.65, thumb = c.toDataURL("image/jpeg", q);
+          while (thumb.length > 4000 && q > 0.25) {
+            q = Math.max(0.25, q - 0.1);
+            thumb = c.toDataURL("image/jpeg", q);
+          }
+          if (thumb.length > 4000) return reject(new Error("Не удалось сжать старую аватарку."));
+          resolve(thumb);
+        } catch (e) { reject(new Error("Не удалось безопасно обработать старую аватарку.")); }
+      };
+      img.src = data;
+    });
+  }
+
+  // prof: {name, avatar_kind, avatar_id, avatar_data}; opts: {upload, url}. Возвращает {el, get(), ready()}.
   function avatarPicker(ctx, prof, opts) {
     opts = opts || {};
     var st = { avatar_kind: prof.avatar_kind || "none", avatar_id: prof.avatar_id || null, avatar_data: prof.avatar_data || "", avatar_thumb: prof.avatar_thumb || "" };
+    var selectionVersion = 0, pending = Promise.resolve(true), initialThumb = Promise.resolve();
+    var initialData = st.avatar_data;
     var prev = h("div", { class: "hq-prev" });
     function draw() { prev.replaceChildren(avatar({ name: prof.name, avatar_kind: st.avatar_kind, avatar_id: st.avatar_id, avatar_data: st.avatar_data }, ctx.avatars, 96)); }
+    if (st.avatar_kind === "upload" && !st.avatar_thumb && initialData) {
+      initialThumb = thumbnailFromDataUrl(initialData).then(function (thumb) {
+        if (selectionVersion === 0 && st.avatar_kind === "upload" && st.avatar_data === initialData) {
+          st.avatar_thumb = thumb;
+        }
+      }).catch(function (e) {
+        // If the user selected another avatar while conversion was running, the old conversion is irrelevant.
+        if (selectionVersion === 0 && st.avatar_kind === "upload" && st.avatar_data === initialData) throw e;
+      });
+    }
     var grid = h("div", { class: "hq-picks" });
     ctx.avatars.forEach(function (a) {
-      grid.append(h("button", { type: "button", class: "hq-pick", title: a.name, onclick: function () { st.avatar_kind = "preset"; st.avatar_id = a.id; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } },
+      grid.append(h("button", { type: "button", class: "hq-pick", title: a.name, onclick: function () { selectionVersion++; st.avatar_kind = "preset"; st.avatar_id = a.id; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } },
         avatar({ name: prof.name, avatar_kind: "preset", avatar_id: a.id }, ctx.avatars, 52)));
     });
     var file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, onchange: function () {
       var f = file.files[0]; if (!f) return;
-      fileToAvatar(f).then(function (d) { st.avatar_kind = "upload"; st.avatar_id = null; st.avatar_data = d.data; st.avatar_thumb = d.thumb; draw(); }, function (e) { toast(e.message, true); });
+      selectionVersion++;
+      pending = fileToAvatar(f).then(function (d) {
+        st.avatar_kind = "upload"; st.avatar_id = null; st.avatar_data = d.data; st.avatar_thumb = d.thumb; draw();
+        return true;
+      }, function (e) { toast(e.message, true); return false; });
       file.value = "";
     } });
     var url = h("input", { class: "hq-in", placeholder: "https://... ссылка на картинку", maxLength: 500 });
@@ -337,11 +386,24 @@
     if (opts.url) row.append(url, h("button", { type: "button", class: "btn sm dim", onclick: function () {
       var u = safeImageUrl(url.value.trim());
       if (!u) return toast("Изображение должно находиться на домене сайта штаба.", true);
+      selectionVersion++;
       st.avatar_kind = "url"; st.avatar_id = null; st.avatar_data = u; st.avatar_thumb = ""; draw();
     } }, "Использовать ссылку"));
-    row.append(h("button", { type: "button", class: "btn sm dim", onclick: function () { st.avatar_kind = "none"; st.avatar_id = null; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } }, "Без аватарки"));
+    row.append(h("button", { type: "button", class: "btn sm dim", onclick: function () { selectionVersion++; st.avatar_kind = "none"; st.avatar_id = null; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } }, "Без аватарки"));
     draw();
-    return { el: h("div", { class: "hq-picker" }, prev, h("div", null, h("span", { class: "hq-lbl" }, "Заготовки"), grid, h("span", { class: "hq-lbl" }, "Своя картинка"), row)), get: function () { return st; } };
+    return {
+      el: h("div", { class: "hq-picker" }, prev, h("div", null, h("span", { class: "hq-lbl" }, "Заготовки"), grid, h("span", { class: "hq-lbl" }, "Своя картинка"), row)),
+      get: function () { return st; },
+      ready: function () {
+        return Promise.all([initialThumb, pending]).then(function (values) {
+          if (values[1] === false) throw new Error("Выбранная аватарка не обработана. Повтори загрузку.");
+          if (st.avatar_kind === "upload" && (!st.avatar_thumb || st.avatar_thumb.length > 4000)) {
+            throw new Error("Не удалось подготовить миниатюру аватарки. Выбери изображение заново.");
+          }
+          return st;
+        });
+      }
+    };
   }
 
 
