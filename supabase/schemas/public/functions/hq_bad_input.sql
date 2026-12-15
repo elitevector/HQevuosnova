@@ -33,8 +33,8 @@ BEGIN
       IF t <> 'string' OR (s <> '' AND s !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9:.+Z-]{1,30})?$') THEN RETURN true; END IF;
     ELSIF k IN ('lock_name','revoke','delete','all','reset','visible','revoked','allow_upload','allow_url','roster_for_members') THEN
       IF t <> 'boolean' AND NOT (t = 'string' AND s IN ('true','false')) THEN RETURN true; END IF;
-    ELSIF t = 'object' AND k IN ('row','patch','event') THEN
-      IF d >= 1 THEN RETURN true; END IF;
+    ELSIF k IN ('row','patch','event') THEN
+      IF t <> 'object' OR d >= 1 THEN RETURN true; END IF;
       IF public.hq_bad_input(v, d + 1) THEN RETURN true; END IF;
     END IF;
   END LOOP;
