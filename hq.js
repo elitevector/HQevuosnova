@@ -373,11 +373,15 @@
     });
     var file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, onchange: function () {
       var f = file.files[0]; if (!f) return;
-      selectionVersion++;
+      var currentSelection = ++selectionVersion;
       pending = fileToAvatar(f).then(function (d) {
+        if (currentSelection !== selectionVersion) return true;
         st.avatar_kind = "upload"; st.avatar_id = null; st.avatar_data = d.data; st.avatar_thumb = d.thumb; draw();
         return true;
-      }, function (e) { toast(e.message, true); return false; });
+      }, function (e) {
+        if (currentSelection !== selectionVersion) return true;
+        toast(e.message, true); return false;
+      });
       file.value = "";
     } });
     var url = h("input", { class: "hq-in", placeholder: "https://... ссылка на картинку", maxLength: 500 });
