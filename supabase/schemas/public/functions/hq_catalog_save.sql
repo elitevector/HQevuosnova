@@ -6,10 +6,12 @@ CREATE OR REPLACE FUNCTION public.hq_catalog_save (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); tb text := p->>'table'; r jsonb := coalesce(p->'row', '{}'::jsonb); rid uuid := nullif(r->>'id','')::uuid; o uuid;
+declare g jsonb; me public.hq_profiles := public.hq_me(); tb text := p->>'table'; r jsonb := coalesce(p->'row', '{}'::jsonb); rid uuid := nullif(r->>'id','')::uuid; o uuid;
         nm text := left(btrim(coalesce(r->>'name','')), 80);
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if length(nm) < 1 then return hq_err('bad_request','Укажи название.'); end if;
   if r ? 'color' and not hq_ok_color(r->>'color') then return hq_err('bad_request','Цвет в формате #RRGGBB.'); end if;
