@@ -301,7 +301,13 @@
             var tctx = tc.getContext("2d");
             if (!tctx) return rej(new Error("Браузер не смог создать миниатюру."));
             tctx.drawImage(c, 0, 0, 56, 56);
-            res({ data: d, thumb: tc.toDataURL("image/jpeg", 0.7) });
+            var thumbQuality = 0.65, thumb = tc.toDataURL("image/jpeg", thumbQuality);
+            while (thumb.length > 4000 && thumbQuality > 0.25) {
+              thumbQuality = Math.max(0.25, thumbQuality - 0.1);
+              thumb = tc.toDataURL("image/jpeg", thumbQuality);
+            }
+            if (thumb.length > 4000) return rej(new Error("Не удалось сжать миниатюру до допустимого размера."));
+            res({ data: d, thumb: thumb });
           } catch (e) { rej(new Error("Не удалось безопасно обработать изображение.")); }
         };
         img.src = fr.result;
