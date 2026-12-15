@@ -61,36 +61,75 @@
     return !!at;
   }
   function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
+  var refreshInFlight = null;
   async function token() {
-    var s = sget(); if (!s) return null;
-    if (s.expires_at - Math.floor(Date.now() / 1000) > 60) return s.access_token;
-    if (!s.refresh_token) { sset(null); return null; }
-    try {
-      var r = await fetch(API + "/auth/v1/token?grant_type=refresh_token", { method: "POST", headers: { apikey: K.SUPABASE_ANON_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: s.refresh_token }) });
-      var d = await r.json();
-      if (!r.ok || !d.access_token) { sset(null); return null; }
-      sset({ access_token: d.access_token, refresh_token: d.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (d.expires_in || 3600) });
-      return d.access_token;
-    } catch (e) { return s.access_token; }
+    var s = sget(); if (!s || typeof s.access_token !== "string") return null;
+    if (Number(s.expires_at) - Math.floor(Date.now() / 1000) > 60) return s.access_token;
+    if (typeof s.refresh_token !== "string" || !s.refresh_token) { sset(null); return null; }
+    if (refreshInFlight) return refreshInFlight;
+    refreshInFlight = (async function () {
+      var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 8000);
+      try {
+        var r = await fetch(API + "/auth/v1/token?grant_type=refresh_token", {
+          method: "POST", signal: ctl.signal,
+          headers: { apikey: K.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: s.refresh_token })
+        });
+        var d = await r.json();
+        if (!r.ok || !d || typeof d.access_token !== "string" || typeof d.refresh_token !== "string") {
+          sset(null); return null;
+        }
+        sset({ access_token: d.access_token, refresh_token: d.refresh_token,
+          expires_at: Math.floor(Date.now() / 1000) + (Number(d.expires_in) || 3600) });
+        return d.access_token;
+      } catch (e) {
+        // При сетевом сбое не стираем refresh token: следующий запрос сможет повторить обновление.
+        return null;
+      } finally {
+        clearTimeout(timer);
+        refreshInFlight = null;
+      }
+    })();
+    return refreshInFlight;
   }
   async function rpc(name, p) {
+    if (typeof name !== "string" || !/^hq_[a-z0-9_]{1,60}$/.test(name)) throw err("bad_request", "Недопустимая операция.");
     var t = await token();
     if (!t) throw err("unauthorized", "Нужно войти через Discord.");
-    var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 25000), r, txt;
+    var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 10000), r, txt;
     try {
-      r = await fetch(API + "/rest/v1/rpc/" + name, { method: "POST", signal: ctl.signal, headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + t, "Content-Type": "application/json" }, body: JSON.stringify({ p: p || {} }) });
+      r = await fetch(API + "/rest/v1/rpc/" + name, {
+        method: "POST", signal: ctl.signal, cache: "no-store",
+        headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + t, "Content-Type": "application/json" },
+        body: JSON.stringify({ p: p || {} })
+      });
       txt = await r.text();
-    } catch (e) { throw err("network", e.name === "AbortError" ? "Сервер не ответил за 25 секунд. Повтори позже." : "Нет связи с сервером."); }
+    } catch (e) { throw err("network", e.name === "AbortError" ? "Сервер не ответил за 10 секунд. Повтори позже." : "Нет связи с сервером."); }
     finally { clearTimeout(to); }
     var d = null; try { d = JSON.parse(txt); } catch (e) {}
     if (r.status === 401) { sset(null); throw err("unauthorized", "Сессия закончилась. Войди снова."); }
-    if (!r.ok) throw err("server", (d && (d.message || d.hint)) || ("Ошибка сервера (" + r.status + ")"));
-    if (d && d.ok === false) throw err(d.error, d.message);
+    // Не показываем пользователю исходные SQL/PostgREST message и hint: они могут раскрывать структуру БД.
+    if (!r.ok) {
+      if (r.status === 429) throw err("rate_limited", "Слишком много запросов. Повтори позже.");
+      if (r.status >= 500) throw err("server", "Внутренняя ошибка сервера. Подробности записаны на стороне сервера.");
+      throw err("server", "Запрос отклонён сервером (HTTP " + r.status + ").");
+    }
+    if (d && d.ok === false) throw err(d.error || "request_failed", d.message || "Операция отклонена.");
     return d;
   }
   async function pub(path) {
-    var r = await fetch(API + "/rest/v1/" + path, { headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + K.SUPABASE_ANON_KEY } });
-    if (!r.ok) throw new Error("HTTP " + r.status); return r.json();
+    if (typeof path !== "string" || path !== "evu_texts?select=key,value&site=eq.hq") throw new Error("Недопустимый публичный запрос.");
+    var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 8000);
+    try {
+      var r = await fetch(API + "/rest/v1/" + path, {
+        signal: ctl.signal, cache: "no-store",
+        headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + K.SUPABASE_ANON_KEY }
+      });
+      if (!r.ok) throw new Error("Не удалось загрузить публичные тексты (HTTP " + r.status + ").");
+      var raw = await r.text();
+      if (raw.length > 262144) throw new Error("Ответ публичного API превышает допустимый размер.");
+      return JSON.parse(raw);
+    } finally { clearTimeout(timer); }
   }
   function login() {
     if (!API) { toast("Впиши SUPABASE_URL и SUPABASE_ANON_KEY в config.js", true); return; }
@@ -105,7 +144,20 @@
     }
     location.href = "index.html";
   }
-  function safeUrl(u) { try { var x = new URL(u, location.href); return x.protocol === "https:" ? x.href : ""; } catch (e) { return ""; } }
+  function safeUrl(u) {
+    try { var x = new URL(u, location.href); return x.protocol === "https:" && !x.username && !x.password ? x.href : ""; }
+    catch (e) { return ""; }
+  }
+  // Изображения загружаются только с самого домена штаба: внешние хосты видят IP каждого посетителя.
+  function safeImageUrl(u) {
+    try {
+      var x = new URL(u, location.href);
+      return x.origin === location.origin && x.protocol === location.protocol && !x.username && !x.password ? x.href : "";
+    } catch (e) { return ""; }
+  }
+  function safeColor(value, fallback) {
+    return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : (fallback || "#ffffff");
+  }
 
   /* ---------- справочники текста ---------- */
   var ROLE = { cadet: "Кадет", soldier: "Солдат", officer: "Офицер", commander: "Командир", director: "Директор", admin: "Админ" };
@@ -144,28 +196,40 @@
     return g;
   }
   function genSVG(spec, name) {
-    return svgEl("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" }, svgEl("rect", { width: 100, height: 100, fill: spec.bg || "#111" }), glyphNode(spec.glyph || "initials", spec.fg || "#f0f0f0", name));
+    spec = spec || {};
+    var glyph = GLYPHS.indexOf(spec.glyph) >= 0 ? spec.glyph : "initials";
+    return svgEl("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" },
+      svgEl("rect", { width: 100, height: 100, fill: safeColor(spec.bg, "#111111") }),
+      glyphNode(glyph, safeColor(spec.fg, "#f0f0f0"), name));
   }
   function imgNode(src) { var i = h("img", { src: src, alt: "", loading: "lazy", referrerPolicy: "no-referrer" }); return i; }
   // p: профиль (avatar_kind, avatar_id, avatar_data, name); avs: список аватарок из справочника
   function avatar(p, avs, size) {
     var box = h("span", { class: "hq-av" }); box.style.setProperty("--s", (size || 48) + "px");
     var kind = p && p.avatar_kind, node = null;
-    if ((kind === "upload" || kind === "url") && p.avatar_data) { var u = kind === "url" ? safeUrl(p.avatar_data) : (/^data:image\/(png|jpeg|webp);base64,/.test(p.avatar_data) ? p.avatar_data : ""); if (u) node = imgNode(u); }
-    else if (kind === "preset") {
+    if (kind === "upload" && typeof p.avatar_data === "string" && p.avatar_data.length <= 50000 &&
+        /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(p.avatar_data)) {
+      node = h("img", { src: p.avatar_data, alt: "", loading: "lazy", referrerPolicy: "no-referrer" });
+    } else if (kind === "url" && p.avatar_data) {
+      var external = safeImageUrl(p.avatar_data);
+      if (external) node = imgNode(external);
+    } else if (kind === "preset") {
       var a = (avs || []).filter(function (x) { return x.id === p.avatar_id; })[0];
-      if (a) node = a.kind === "image" && safeUrl(a.image_url) ? imgNode(safeUrl(a.image_url)) : genSVG(a, p.name);
+      if (a) {
+        if (a.kind === "image") { var image = safeImageUrl(a.image_url); if (image) node = imgNode(image); }
+        else node = genSVG(a, p.name);
+      }
     }
     box.append(node || genSVG({ bg: "#1a1a1a", fg: "#8e8e8e", glyph: "initials" }, p && p.name));
     return box;
   }
   function medal(m, size) {
     var box = h("span", { class: "hq-medal" }); box.style.setProperty("--s", (size || 56) + "px");
-    box.style.setProperty("--mc", (m && /^#[0-9a-f]{6}$/i.test(m.color || "")) ? m.color : "#ffffff");
-    var u = m && safeUrl(m.image_url);
+    box.style.setProperty("--mc", safeColor(m && m.color, "#ffffff"));
+    var u = m && safeImageUrl(m.image_url);
     if (u) box.append(imgNode(u));
     else {
-      var c = (m && m.color) || "#d9d9d9", pips = svgEl("g");
+      var c = safeColor(m && m.color, "#d9d9d9"), pips = svgEl("g");
       for (var i = 0; i < ((m && m.tier) || 1); i++) pips.append(svgEl("circle", { cx: 50 + (i - (((m && m.tier) || 1) - 1) / 2) * 11, cy: 90, r: 3.2, fill: c }));
       box.append(svgEl("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" },
         svgEl("path", { d: "M34 4h32l-6 30H40z", fill: c, opacity: .45 }),
@@ -179,22 +243,33 @@
   /* ---------- выбор аватарки (своя загрузка, ссылка, заготовки) ---------- */
   function fileToAvatar(file) {
     return new Promise(function (res, rej) {
-      if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return rej(new Error("Нужна картинка PNG, JPEG или WEBP."));
+      if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) return rej(new Error("Нужна картинка PNG, JPEG или WEBP."));
+      if (file.size > 6 * 1024 * 1024) return rej(new Error("Файл больше 6 МБ. Выбери изображение поменьше."));
       var fr = new FileReader();
       fr.onerror = function () { rej(new Error("Не удалось прочитать файл.")); };
       fr.onload = function () {
         var img = new Image();
         img.onerror = function () { rej(new Error("Не удалось открыть картинку.")); };
         img.onload = function () {
-          var s = 160, c = document.createElement("canvas"); c.width = c.height = s;
-          var m = Math.min(img.width, img.height);
-          c.getContext("2d").drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, s, s);
-          var q = 0.85, d;
-          do { d = c.toDataURL("image/jpeg", q); q -= 0.1; } while (d.length > 30000 && q > 0.15);
-          if (d.length > 38000) return rej(new Error("Картинка слишком сложная, возьми другую."));
-          var tc = document.createElement("canvas"); tc.width = tc.height = 56;
-          tc.getContext("2d").drawImage(c, 0, 0, 56, 56);
-          res({ data: d, thumb: tc.toDataURL("image/jpeg", 0.7) });
+          try {
+            var w = img.naturalWidth || img.width, hgt = img.naturalHeight || img.height;
+            if (!w || !hgt || w > 8192 || hgt > 8192 || w * hgt > 16000000) {
+              return rej(new Error("Слишком большое разрешение. Максимум 16 мегапикселей."));
+            }
+            var s = 160, c = document.createElement("canvas"); c.width = c.height = s;
+            var ctx = c.getContext("2d");
+            if (!ctx) return rej(new Error("Браузер не смог обработать изображение."));
+            var m = Math.min(w, hgt);
+            ctx.drawImage(img, (w - m) / 2, (hgt - m) / 2, m, m, 0, 0, s, s);
+            var q = 0.85, d;
+            do { d = c.toDataURL("image/jpeg", q); q -= 0.1; } while (d.length > 30000 && q > 0.15);
+            if (d.length > 38000) return rej(new Error("Картинка слишком сложная, возьми другую."));
+            var tc = document.createElement("canvas"); tc.width = tc.height = 56;
+            var tctx = tc.getContext("2d");
+            if (!tctx) return rej(new Error("Браузер не смог создать миниатюру."));
+            tctx.drawImage(c, 0, 0, 56, 56);
+            res({ data: d, thumb: tc.toDataURL("image/jpeg", 0.7) });
+          } catch (e) { rej(new Error("Не удалось безопасно обработать изображение.")); }
         };
         img.src = fr.result;
       };
@@ -221,7 +296,8 @@
     var row = h("div", { class: "hq-row" });
     if (opts.upload) row.append(h("button", { type: "button", class: "btn sm dim", onclick: function () { file.click(); } }, "Загрузить файл"), file);
     if (opts.url) row.append(url, h("button", { type: "button", class: "btn sm dim", onclick: function () {
-      var u = safeUrl(url.value.trim()); if (!u) return toast("Нужна ссылка, начинающаяся с https://", true);
+      var u = safeImageUrl(url.value.trim());
+      if (!u) return toast("Изображение должно находиться на домене сайта штаба.", true);
       st.avatar_kind = "url"; st.avatar_id = null; st.avatar_data = u; st.avatar_thumb = ""; draw();
     } }, "Использовать ссылку"));
     row.append(h("button", { type: "button", class: "btn sm dim", onclick: function () { st.avatar_kind = "none"; st.avatar_id = null; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } }, "Без аватарки"));
@@ -491,6 +567,6 @@
     return o;
   }
 
-  window.HQ = { confirm: confirmBox, rolePicker: rolePicker, colorPicker: colorPicker, dropdown: dropdown, fx: fx, stat: stat, skeleton: skeleton, scramble: scramble, countUp: countUp, initFx: initFx, splash: splash, ROLE_INFO: ROLE_INFO, $: $, $$: $$, h: h, svgEl: svgEl, toast: toast, rpc: rpc, pub: pub, login: login, logout: logout, boot: boot, act: act, select: select, rankOptions: rankOptions, reloadCtx: reloadCtx,
-    avatar: avatar, avatarPicker: avatarPicker, medal: medal, genSVG: genSVG, fmt: fmt, safeUrl: safeUrl, initials: initials, ROLE: ROLE, ROLES: ROLES, STATUS: STATUS, UNITS: UNITS, GLYPHS: GLYPHS, GLYPH_RU: GLYPH_RU, VKIND: VKIND, API: API, sget: sget, fromHash: fromHash };
+  window.HQ = { confirm: confirmBox, rolePicker: rolePicker, colorPicker: colorPicker, dropdown: dropdown, fx: fx, stat: stat, skeleton: skeleton, scramble: scramble, countUp: countUp, initFx: initFx, splash: splash, ROLE_INFO: ROLE_INFO, $: $, $: $, h: h, svgEl: svgEl, toast: toast, rpc: rpc, pub: pub, login: login, logout: logout, boot: boot, act: act, select: select, rankOptions: rankOptions, reloadCtx: reloadCtx,
+    avatar: avatar, avatarPicker: avatarPicker, medal: medal, genSVG: genSVG, fmt: fmt, safeUrl: safeUrl, safeImageUrl: safeImageUrl, safeColor: safeColor, initials: initials, ROLE: ROLE, ROLES: ROLES, STATUS: STATUS, UNITS: UNITS, GLYPHS: GLYPHS, GLYPH_RU: GLYPH_RU, VKIND: VKIND, API: API, sget: sget, fromHash: fromHash };
 })();
