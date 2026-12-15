@@ -109,18 +109,7 @@
       return false;
     }
 
-    // One-time compatibility for an OAuth flow started by the previous deployed build.
-    if (!/access_token=|error_description=/.test(location.hash)) return false;
-    var q = new URLSearchParams(location.hash.slice(1));
-    var at = q.get("access_token");
-    if (at && q.get("refresh_token")) {
-      sset({ access_token: at, refresh_token: q.get("refresh_token"),
-        expires_at: Math.floor(Date.now() / 1000) + (parseInt(q.get("expires_in"), 10) || 3600) });
-    } else if (q.get("error_description")) {
-      setTimeout(function () { toast("Вход не удался: " + q.get("error_description").slice(0, 160), true); }, 100);
-    }
-    history.replaceState(null, "", location.pathname + location.search);
-    return !!at;
+    // Implicit token callbacks are intentionally not accepted. OAuth must use PKCE.
   }
   function err(code, msg) { var e = new Error(msg); e.code = code; return e; }
   var refreshInFlight = null;
