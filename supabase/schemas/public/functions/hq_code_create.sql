@@ -6,11 +6,13 @@ CREATE OR REPLACE FUNCTION public.hq_code_create (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); n int := least(20, greatest(1, coalesce(nullif(p->>'count','')::int, 1))); i int; c text; rk uuid := nullif(p->>'rank_id','')::uuid;
+declare g jsonb; me public.hq_profiles := public.hq_me(); n int := least(20, greatest(1, coalesce(nullif(p->>'count','')::int, 1))); i int; c text; rk uuid := nullif(p->>'rank_id','')::uuid;
         rl text := coalesce(nullif(p->>'role',''), 'cadet'); un text := left(btrim(coalesce(p->>'unit','')), 40); nrn text := left(btrim(coalesce(p->>'new_rank_name','')), 60);
         meds uuid[]; ex timestamptz; mx int := least(1000, greatest(1, coalesce(nullif(p->>'max_uses','')::int, 1))); out jsonb := '[]'::jsonb; pid uuid := nullif(p->>'punish_id','')::uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if rl not in ('cadet','soldier','officer','commander','director','admin') then return hq_err('bad_request','Неизвестная роль.'); end if;
   if nrn <> '' then
