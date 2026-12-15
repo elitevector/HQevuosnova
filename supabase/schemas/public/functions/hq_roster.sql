@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_roster (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); st public.hq_settings; staff boolean;
+declare g jsonb; me public.hq_profiles := public.hq_me(); st public.hq_settings; staff boolean;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('read', 120, p);
+  if g is not null then return g; end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
   select * into st from hq_settings where id = 1;
   staff := hq_level(me.role) >= 3 or me.role = 'admin';
