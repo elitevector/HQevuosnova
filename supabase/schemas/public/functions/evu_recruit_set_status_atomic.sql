@@ -27,13 +27,29 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'bad_request');
   END IF;
 
-  -- The status comparison is optimistic concurrency control: only the first
-  -- administrator reviewing this snapshot can commit the status transition.
+  -- Lock the row so concurrent status changes and note appends serialize.
+  SELECT * INTO v_app
+  FROM public.applications
+  WHERE id = p_application_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  IF v_app.status IS DISTINCT FROM p_expected_status THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'conflict');
+  END IF;
+  IF v_note <> '' AND jsonb_typeof(v_app.notes) = 'array'
+     AND jsonb_array_length(v_app.notes) >= 500 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'notes_limit');
+  END IF;
+
   UPDATE public.applications AS a
   SET status = p_status,
       notes = CASE
-        WHEN v_note = '' THEN coalesce(a.notes, '[]'::jsonb)
-        ELSE (CASE WHEN jsonb_typeof(a.notes) = 'array' THEN a.notes ELSE '[]'::jsonb END)
+        WHEN v_note = '' THEN
+          CASE WHEN jsonb_typeof(v_app.notes) = 'array' THEN v_app.notes ELSE '[]'::jsonb END
+        ELSE (CASE WHEN jsonb_typeof(v_app.notes) = 'array' THEN v_app.notes ELSE '[]'::jsonb END)
              || jsonb_build_array(jsonb_build_object(
                   'id', gen_random_uuid(), 'at', v_now,
                   'by', left(p_reviewer_name,80), 'text', v_note
@@ -42,15 +58,7 @@ BEGIN
       reviewed_by = left(p_reviewer_name,80),
       reviewed_at = v_now
   WHERE a.id = p_application_id
-    AND a.status = p_expected_status
   RETURNING a.* INTO v_app;
-
-  IF NOT FOUND THEN
-    IF EXISTS (SELECT 1 FROM public.applications WHERE id = p_application_id) THEN
-      RETURN jsonb_build_object('ok', false, 'error', 'conflict');
-    END IF;
-    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
-  END IF;
 
   -- Status change, optional note append and audit log are one transaction.
   INSERT INTO public.admin_log (admin_discord_id, admin_name, application_id, action, details)
