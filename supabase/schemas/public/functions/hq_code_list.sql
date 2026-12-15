@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_code_list (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); items jsonb;
+declare g jsonb; me public.hq_profiles := public.hq_me(); items jsonb;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('read', 120, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   -- Do not return invitation secrets (raw code or hash) to the browser after creation.
   select coalesce(jsonb_agg(jsonb_build_object(
