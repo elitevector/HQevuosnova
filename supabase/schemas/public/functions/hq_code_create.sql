@@ -15,6 +15,9 @@ begin
   if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if rl not in ('cadet','soldier','officer','commander','director','admin') then return hq_err('bad_request','Неизвестная роль.'); end if;
+  if rl in ('officer','commander','director','admin') and mx > 1 then
+    return hq_err('privileged_code_single_use','Коды для повышенных ролей могут использоваться только один раз.');
+  end if;
   if nrn <> '' then
     insert into hq_ranks (unit, name, sort) values (un, nrn, coalesce((select max(sort) from hq_ranks where unit = un), 0) + 1) returning id into rk;
   end if;
