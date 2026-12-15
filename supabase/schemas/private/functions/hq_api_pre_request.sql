@@ -110,9 +110,9 @@ $function$;
 
 REVOKE ALL ON FUNCTION private.hq_api_pre_request()
   FROM PUBLIC, anon, authenticated, service_role, authenticator;
-GRANT USAGE ON SCHEMA private TO anon, authenticated, service_role, authenticator;
+GRANT USAGE ON SCHEMA private TO authenticator;
 GRANT EXECUTE ON FUNCTION private.hq_api_pre_request()
-  TO anon, authenticated, service_role, authenticator;
+  TO authenticator;
  THEN
     RETURN;
   END IF;
