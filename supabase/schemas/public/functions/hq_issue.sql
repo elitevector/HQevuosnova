@@ -6,10 +6,12 @@ CREATE OR REPLACE FUNCTION public.hq_issue (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); t public.hq_profiles; k text := p->>'kind'; txt text := left(btrim(coalesce(p->>'text','')), 1000);
+declare g jsonb; me public.hq_profiles := public.hq_me(); t public.hq_profiles; k text := p->>'kind'; txt text := left(btrim(coalesce(p->>'text','')), 1000);
         m public.hq_medals; pt public.hq_punish_types; d int; eid uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
   if hq_level(me.role) < 3 then return hq_err('forbidden','Для этого нужна роль офицера или выше.'); end if;
   select * into t from hq_profiles where id = nullif(p->>'profile_id','')::uuid;
