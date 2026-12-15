@@ -481,23 +481,55 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
       const rows: Row[] = [];
       for (const it of items as Row[]) {
         if (!it || typeof it !== "object" || Array.isArray(it) ||
-            !/^\d{17,20}$/.test(String(it.discord_id ?? "")) ||
-            typeof it.discord_name !== "string" || it.discord_name.trim().length < 2 || it.discord_name.length > 80 ||
-            typeof it.roblox !== "string" || it.roblox.trim().length < 3 || it.roblox.trim().length > 40 ||
+            typeof it.roblox !== "string" || !it.roblox.trim() ||
             !it.answers || typeof it.answers !== "object" || Array.isArray(it.answers)) {
-          skipped++; continue;
+          skipped++;
+          continue;
         }
+
+        const discordId = String(it.discord_id ?? "").trim();
+        const discordName = String(it.discord_name ?? "").trim();
+        const roblox = it.roblox.trim();
+        if (!/^\d{17,20}$/.test(discordId) ||
+            !discordName || discordName.length > 80 ||
+            roblox.length < 3 || roblox.length > 40) {
+          skipped++;
+          continue;
+        }
+
         const answers: Record<string, string> = {};
+        let invalidAnswers = false;
         for (let n = 1; n <= 20; n++) {
-          const key = "q" + n, v = it.answers[key], question = QUESTIONS[n - 1];
-          answers[key] = (typeof v === "string" || typeof v === "number" ? String(v).trim() : "").slice(0, question.max ?? 2000);
+          const raw = it.answers["q" + n];
+          if (raw == null) {
+            answers["q" + n] = "";
+            continue;
+          }
+          if (typeof raw !== "string" && typeof raw !== "number") {
+            invalidAnswers = true;
+            break;
+          }
+          const value = String(raw).trim();
+          if (value.length > 2500) {
+            invalidAnswers = true;
+            break;
+          }
+          answers["q" + n] = value;
         }
+        if (invalidAnswers) {
+          skipped++;
+          continue;
+        }
+
         const created = new Date(it.created_at);
         rows.push({
-          discord_id: String(it.discord_id), discord_name: it.discord_name.trim().slice(0, 80),
-          roblox: it.roblox.trim(), answers,
-          status: typeof it.status === "string" && STATUSES.includes(it.status) ? it.status : "new",
-          created_at: isNaN(created.getTime()) ? new Date().toISOString() : created.toISOString(), source: "import",
+          discord_id: discordId,
+          discord_name: discordName,
+          roblox,
+          answers,
+          status: STATUSES.includes(it.status) ? it.status : "new",
+          created_at: isNaN(created.getTime()) ? new Date().toISOString() : created.toISOString(),
+          source: "import",
         });
       }
       if (rows.length) {
