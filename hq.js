@@ -230,7 +230,8 @@
     if (u) box.append(imgNode(u));
     else {
       var c = safeColor(m && m.color, "#d9d9d9"), pips = svgEl("g");
-      for (var i = 0; i < ((m && m.tier) || 1); i++) pips.append(svgEl("circle", { cx: 50 + (i - (((m && m.tier) || 1) - 1) / 2) * 11, cy: 90, r: 3.2, fill: c }));
+      var tier = Math.max(1, Math.min(5, Math.floor(Number(m && m.tier) || 1)));
+      for (var i = 0; i < tier; i++) pips.append(svgEl("circle", { cx: 50 + (i - (tier - 1) / 2) * 11, cy: 90, r: 3.2, fill: c }));
       box.append(svgEl("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" },
         svgEl("path", { d: "M34 4h32l-6 30H40z", fill: c, opacity: .45 }),
         svgEl("circle", { cx: 50, cy: 52, r: 32, fill: "#0c0c0c", stroke: c, "stroke-width": 4 }),
