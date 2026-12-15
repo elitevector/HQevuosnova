@@ -318,7 +318,7 @@
   // prof: {name, avatar_kind, avatar_id, avatar_data}; opts: {upload, url}. Возвращает {el, get()}
   function avatarPicker(ctx, prof, opts) {
     opts = opts || {};
-    var st = { avatar_kind: prof.avatar_kind || "none", avatar_id: prof.avatar_id || null, avatar_data: prof.avatar_data || "", avatar_thumb: "" };
+    var st = { avatar_kind: prof.avatar_kind || "none", avatar_id: prof.avatar_id || null, avatar_data: prof.avatar_data || "", avatar_thumb: prof.avatar_thumb || "" };
     var prev = h("div", { class: "hq-prev" });
     function draw() { prev.replaceChildren(avatar({ name: prof.name, avatar_kind: st.avatar_kind, avatar_id: st.avatar_id, avatar_data: st.avatar_data }, ctx.avatars, 96)); }
     var grid = h("div", { class: "hq-picks" });
