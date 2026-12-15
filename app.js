@@ -9,7 +9,7 @@ HQ.boot("member", function (ctx) {
       h("button", { type: "button", class: active === "me" ? "on" : "", onclick: function () { location.hash = "me"; } }, "Моё дело"),
       h("button", { type: "button", class: active === "roster" ? "on" : "", onclick: function () { location.hash = "roster"; } }, "Состав"));
   }
-  function rankChip(r) { return r ? h("span", { class: "hq-chip" }, h("i", { style: "--c:" + (r.color || "#fff") }), r.name) : null; }
+  function rankChip(r) { return r ? h("span", { class: "hq-chip" }, h("i", { style: "--c:" + HQ.safeColor(r.color, "#ffffff") }), r.name) : null; }
   function roleChip(role) { return h("span", { class: "hq-chip role-" + role }, HQ.ROLE[role]); }
 
   /* ---------- состав ---------- */
