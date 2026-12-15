@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_init (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); st public.hq_settings;
+declare g jsonb; me public.hq_profiles := public.hq_me(); st public.hq_settings;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('read', 120, p);
+  if g is not null then return g; end if;
   select * into st from hq_settings where id = 1;
   return jsonb_build_object('ok', true,
     'me', case when me.id is null then null else jsonb_build_object(
