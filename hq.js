@@ -2,6 +2,29 @@
 (function () {
   "use strict";
   var K = window.EVU_CONFIG || {}, API = String(K.SUPABASE_URL || "").replace(/\/$/, ""), SKEY = "evu_hq_session", PKCE_KEY = "evu_hq_pkce_verifier";
+  var SECURITY_REPORT_URL = API ? API + "/functions/v1/security-monitor" : "";
+  function reportSecurity(data) {
+    if (!SECURITY_REPORT_URL || !K.SUPABASE_ANON_KEY) return;
+    try {
+      fetch(SECURITY_REPORT_URL, {
+        method: "POST", mode: "cors", cache: "no-store", keepalive: true,
+        headers: { apikey: K.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  if (window.addEventListener) {
+    window.addEventListener("securitypolicyviolation", function (e) {
+      reportSecurity({
+        kind: "csp_violation",
+        directive: String(e.effectiveDirective || e.violatedDirective || "").slice(0, 80),
+        blocked_uri: String(e.blockedURI || "").slice(0, 500),
+        document_uri: String(e.documentURI || "").slice(0, 500),
+        source_file: String(e.sourceFile || "").slice(0, 500),
+        line_number: String(e.lineNumber || "").slice(0, 12)
+      });
+    });
+  }
   var $ = function (s, c) { return (c || document).querySelector(s); };
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
 
@@ -175,6 +198,9 @@
     if (r.status === 401) { sset(null); throw err("unauthorized", "Сессия закончилась. Войди снова."); }
     // Не показываем исходные SQL/PostgREST message и hint: они могут раскрывать структуру БД.
     if (!r.ok) {
+      if ([400, 404, 422].indexOf(r.status) >= 0 && d && typeof d.code === "string") {
+        reportSecurity({ kind: "rpc_parse_error", code: d.code, rpc: name, status: String(r.status) });
+      }
       if (r.status === 429) throw err("rate_limited", "Слишком много запросов. Повтори позже.");
       if (r.status >= 500) throw err("server", "Внутренняя ошибка сервера. Подробности записаны на стороне сервера.");
       throw err("server", "Запрос отклонён сервером (HTTP " + r.status + ").");
