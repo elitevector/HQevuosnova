@@ -18,11 +18,26 @@ begin
       'avatar_id', me.avatar_id, 'avatar_data', me.avatar_data, 'avatar_thumb', me.avatar_thumb,
       'bio', me.bio, 'joined_at', me.joined_at, 'created_at', me.created_at, 'updated_at', me.updated_at
     ) end,
-    'settings', to_jsonb(st) - 'id',
-    'ranks', coalesce((select jsonb_agg(to_jsonb(r) order by r.unit, r.sort) from (select * from hq_ranks order by unit, sort limit 500) r), '[]'),
-    'medals', coalesce((select jsonb_agg(to_jsonb(m) order by m.sort, m.name) from (select * from hq_medals order by sort, name limit 500) m), '[]'),
-    'punish', coalesce((select jsonb_agg(to_jsonb(x) order by x.sort, x.name) from (select * from hq_punish_types order by sort, name limit 500) x), '[]'),
-    'avatars', coalesce((select jsonb_agg(to_jsonb(a) order by a.sort, a.name) from (select * from hq_avatars order by sort, name limit 500) a), '[]'));
+    'settings', jsonb_build_object(
+      'allow_upload', st.allow_upload,
+      'allow_url', st.allow_url,
+      'roster_for_members', st.roster_for_members
+    ),
+    'ranks', coalesce((select jsonb_agg(jsonb_build_object(
+      'id', r.id, 'unit', r.unit, 'name', r.name, 'short', r.short, 'sort', r.sort, 'color', r.color
+    ) order by r.unit, r.sort) from (select * from hq_ranks order by unit, sort limit 500) r), '[]'),
+    'medals', coalesce((select jsonb_agg(jsonb_build_object(
+      'id', m.id, 'name', m.name, 'description', m.description, 'glyph', m.glyph,
+      'color', m.color, 'image_url', m.image_url, 'tier', m.tier, 'sort', m.sort
+    ) order by m.sort, m.name) from (select * from hq_medals order by sort, name limit 500) m), '[]'),
+    'punish', coalesce((select jsonb_agg(jsonb_build_object(
+      'id', x.id, 'name', x.name, 'description', x.description, 'severity', x.severity,
+      'days', x.days, 'color', x.color, 'sort', x.sort
+    ) order by x.sort, x.name) from (select * from hq_punish_types order by sort, name limit 500) x), '[]'),
+    'avatars', coalesce((select jsonb_agg(jsonb_build_object(
+      'id', a.id, 'name', a.name, 'kind', a.kind, 'bg', a.bg, 'fg', a.fg,
+      'glyph', a.glyph, 'image_url', a.image_url, 'sort', a.sort
+    ) order by a.sort, a.name) from (select * from hq_avatars order by sort, name limit 500) a), '[]'));
 end $function$;
 
 GRANT EXECUTE ON FUNCTION "public"."hq_init"(jsonb) TO "authenticated";
