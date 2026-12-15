@@ -214,3 +214,19 @@ end $function$;
 REVOKE ALL ON FUNCTION "public"."hq_profile_get_impl"(jsonb)
   FROM PUBLIC, "anon", "authenticated", "service_role";
 GRANT EXECUTE ON FUNCTION "public"."hq_profile_get_impl"(jsonb) TO "postgres";
+
+-- Pin immutable helper functions to pg_catalog to remove mutable search_path warnings.
+ALTER FUNCTION public.hq_ok_glyph(text) SET search_path = pg_catalog;
+ALTER FUNCTION public.hq_level(text) SET search_path = pg_catalog;
+ALTER FUNCTION public.hq_err(text, text) SET search_path = pg_catalog;
+ALTER FUNCTION public.hq_ok_color(text) SET search_path = pg_catalog;
+
+-- Cover all currently unindexed HQ foreign keys reported by the database advisor.
+CREATE INDEX IF NOT EXISTS hq_codes_avatar_id_idx ON public.hq_codes (avatar_id);
+CREATE INDEX IF NOT EXISTS hq_codes_punish_id_idx ON public.hq_codes (punish_id);
+CREATE INDEX IF NOT EXISTS hq_codes_rank_id_idx ON public.hq_codes (rank_id);
+CREATE INDEX IF NOT EXISTS hq_events_medal_id_idx ON public.hq_events (medal_id);
+CREATE INDEX IF NOT EXISTS hq_events_punish_id_idx ON public.hq_events (punish_id);
+CREATE INDEX IF NOT EXISTS hq_profiles_avatar_id_idx ON public.hq_profiles (avatar_id);
+CREATE INDEX IF NOT EXISTS hq_profiles_rank_id_idx ON public.hq_profiles (rank_id);
+CREATE INDEX IF NOT EXISTS hq_violations_profile_id_idx ON public.hq_violations (profile_id);
