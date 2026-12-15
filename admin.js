@@ -111,7 +111,8 @@ HQ.boot("staff", function (ctx) {
     var sev = HQ.select([1, 2, 3, 4, 5].map(function (n) { return [n, n + (n === 1 ? " (лёгкое)" : n === 5 ? " (тяжёлое)" : "")]; }), 1), st = HQ.select([["open", "Открыто"], ["resolved", "Закрыто"], ["appealed", "Обжалуется"]], "open");
     var ev = h("input", { class: "hq-in", maxLength: 500, placeholder: "https://... скриншот или видео" });
     var title = h("h2", { class: "hq-sec", style: "margin-top:0" }, "Новое нарушение"), listBox = h("div");
-    var fq = h("input", { class: "hq-in", placeholder: "Поиск по нику или правилу", oninput: function () { load(); } }), fs = HQ.select([["", "Все статусы"], ["open", "Открытые"], ["appealed", "Обжалуются"], ["resolved", "Закрытые"]], "", { onchange: function () { load(); } });
+    var searchTimer = 0, loadSequence = 0;
+    var fq = h("input", { class: "hq-in", placeholder: "Поиск по нику или правилу", oninput: scheduleLoad }), fs = HQ.select([["", "Все статусы"], ["open", "Открытые"], ["appealed", "Обжалуются"], ["resolved", "Закрытые"]], "", { onchange: function () { load(); } });
     function reset() { editId = null; rb.value = rule.value = desc.value = ev.value = ""; sev.value = 1; st.value = "open"; title.textContent = "Новое нарушение"; }
     var f = h("div", { class: "hq-panel hq-form" }, dlN, title, h("div", { class: "hq-grid2" }, lbl("Ник Roblox", rb), lbl("Правило", rule)), lbl("Описание", desc),
       h("div", { class: "hq-grid3" }, lbl("Тяжесть", sev), lbl("Статус", st), lbl("Доказательство", ev)),
@@ -119,8 +120,14 @@ HQ.boot("staff", function (ctx) {
         var m = members.filter(function (x) { return x.roblox && x.roblox.toLowerCase() === rb.value.trim().toLowerCase(); })[0];
         return HQ.rpc("hq_viol_save", { id: editId, roblox: rb.value, profile_id: m ? m.id : null, rule: rule.value, description: desc.value, severity: parseInt(sev.value, 10), status: st.value, evidence_url: ev.value }).then(function () { reset(); return load(); });
       }, "Сохранено") }, "Сохранить"), h("button", { class: "btn sm dim", type: "button", onclick: reset }, "Очистить")));
+    function scheduleLoad() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(load, 300);
+    }
     function load() {
+      var seq = ++loadSequence;
       return HQ.rpc("hq_viol_list", { q: fq.value, status: fs.value }).then(function (r) {
+        if (seq !== loadSequence) return;
         var box = h("div");
         r.items.forEach(function (v) {
           box.append(h("div", { class: "hq-sw" }, h("div", { class: "grow" }, h("b", null, v.roblox + ": " + (v.rule || "нарушение")), h("small", null, (v.description || "").slice(0, 160)), h("small", null, HQ.fmt(v.created_at, true) + " | " + v.created_by_name)),
@@ -131,7 +138,7 @@ HQ.boot("staff", function (ctx) {
         });
         if (!r.items.length) box.append(h("p", { class: "hq-note" }, "Записей нет."));
         listBox.replaceChildren(h("h2", { class: "hq-sec" }, "Журнал нарушений"), h("div", { class: "hq-filters" }, fq, fs), box);
-      }, function (e) { listBox.replaceChildren(h("p", { class: "hq-err" }, e.message)); });
+      }, function (e) { if (seq === loadSequence) listBox.replaceChildren(h("p", { class: "hq-err" }, e.message)); });
     }
     body.replaceChildren(f, listBox); load();
   }
