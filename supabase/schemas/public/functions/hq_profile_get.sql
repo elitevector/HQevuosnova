@@ -41,7 +41,11 @@ begin
     'status', t.status,
     'avatar_kind', t.avatar_kind,
     'avatar_id', t.avatar_id,
-    'avatar_data', t.avatar_data,
+    'avatar_data', case
+      when selfv or dir then t.avatar_data
+      when t.avatar_kind = 'upload' then coalesce(nullif(t.avatar_thumb,''),'')
+      else t.avatar_data
+    end,
     'avatar_thumb', t.avatar_thumb,
     'bio', t.bio,
     'staff_notes', t.staff_notes,
