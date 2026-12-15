@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_update_own (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); st public.hq_settings; k text; d text; th text; aid uuid; tgt public.hq_profiles; fields jsonb := '[]'::jsonb;
+declare g jsonb; me public.hq_profiles := public.hq_me(); st public.hq_settings; k text; d text; th text; aid uuid; tgt public.hq_profiles; fields jsonb := '[]'::jsonb;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
   select * into st from hq_settings where id = 1;
   tgt := me;
