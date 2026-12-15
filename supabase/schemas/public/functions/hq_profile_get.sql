@@ -64,23 +64,31 @@ begin
         'medal', (select jsonb_build_object('name', m.name, 'glyph', m.glyph, 'color', m.color, 'image_url', m.image_url, 'tier', m.tier, 'description', m.description) from hq_medals m where m.id = e.medal_id),
         'ptype', (select jsonb_build_object('name', x.name, 'color', x.color) from hq_punish_types x where x.id = e.punish_id))
       order by e.issued_at desc), '[]'::jsonb) into ev
-    from hq_events e
-    where e.profile_id = t.id
-      and (dir
-           or (selfv and e.kind <> 'staff_note')
-           or (staff and not selfv)
-           or (not selfv and not staff and e.kind in ('join','promotion','demotion','medal','note') and not e.revoked));
+    from (
+      select e.* from hq_events e
+      where e.profile_id = t.id
+        and (dir
+             or (selfv and e.kind <> 'staff_note')
+             or (staff and not selfv)
+             or (not selfv and not staff and e.kind in ('join','promotion','demotion','medal','note') and not e.revoked))
+      order by e.issued_at desc
+      limit 500
+    ) e;
   end if;
 
   -- A member may view only violations explicitly linked to their profile.
   -- Roblox names supplied during claim are not proof of account ownership.
   if selfv then
     select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
-    from hq_violations v where v.profile_id = t.id;
+    from (select v.* from hq_violations v where v.profile_id = t.id order by v.created_at desc limit 500) v;
   elsif me.role in ('admin','director') then
     select coalesce(jsonb_agg(to_jsonb(v) order by v.created_at desc), '[]'::jsonb) into vi
-    from hq_violations v
-    where v.profile_id = t.id or (t.roblox <> '' and lower(v.roblox) = lower(t.roblox));
+    from (
+      select v.* from hq_violations v
+      where v.profile_id = t.id or (t.roblox <> '' and lower(v.roblox) = lower(t.roblox))
+      order by v.created_at desc
+      limit 500
+    ) v;
   else
     vi := '[]'::jsonb;
   end if;
