@@ -25,7 +25,11 @@ CREATE TABLE "public"."hq_events" (
 ALTER TABLE "public"."hq_events"
   ENABLE ROW LEVEL SECURITY;
 
-CREATE INDEX hq_events_profile_idx ON public.hq_events USING btree (profile_id, issued_at DESC);
+CREATE INDEX IF NOT EXISTS hq_events_profile_idx ON public.hq_events USING btree (profile_id, issued_at DESC);
+CREATE INDEX IF NOT EXISTS hq_events_medal_id_idx ON public.hq_events (medal_id) WHERE medal_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_events_punish_id_idx ON public.hq_events (punish_id) WHERE punish_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_events_active_medal_profile_idx ON public.hq_events (profile_id) WHERE kind = 'medal' AND revoked = false;
+CREATE INDEX IF NOT EXISTS hq_events_active_punish_profile_idx ON public.hq_events (profile_id, expires_at) WHERE kind = 'punishment' AND revoked = false;
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."hq_events" TO "service_role";
 
