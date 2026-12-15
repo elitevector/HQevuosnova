@@ -10,6 +10,29 @@ const sb = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+const allowedOrigins = new Set(
+  (Deno.env.get("ALLOWED_ORIGIN") ?? "https://elitevector.github.io")
+    .split(",").map((value) => value.trim()).filter(Boolean)
+    .map((value) => {
+      const parsed = new URL(value);
+      if (parsed.origin !== value || parsed.protocol !== "https:") {
+        throw new Error("ALLOWED_ORIGIN must contain exact HTTPS origins");
+      }
+      return parsed.origin;
+    }),
+);
+
+function corsHeaders(origin: string | null): HeadersInit {
+  if (!origin || !allowedOrigins.has(origin)) return { "Vary": "Origin" };
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-client-info, x-supabase-api-version",
+    "Access-Control-Max-Age": "600",
+    "Vary": "Origin",
+  };
+}
+
 const MAX_BODY_BYTES = 12 * 1024;
 const RPC_CODES = new Set(["22P02", "42601", "PGRST100", "PGRST102", "PGRST202"]);
 const SCRIPT_DIRECTIVES = new Set([
@@ -60,7 +83,16 @@ async function hashReporter(req: Request): Promise<string> {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  const origin = req.headers.get("Origin");
+  if (origin && !allowedOrigins.has(origin)) {
+    return new Response("Forbidden origin", { status: 403, headers: { "Vary": "Origin" } });
+  }
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  }
+  if (req.method !== "POST") {
+    return new Response("Method not allowed", { status: 405, headers: corsHeaders(origin) });
+  }
   const contentLength = Number(req.headers.get("content-length") || "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
     return new Response("Payload too large", { status: 413 });
@@ -108,7 +140,7 @@ Deno.serve(async (req: Request) => {
 
   if (kind === "csp_violation") {
     const directive = String(input.directive || "").slice(0, 80);
-    if (!SCRIPT_DIRECTIVES.has(directive)) return new Response(null, { status: 204 });
+    if (!SCRIPT_DIRECTIVES.has(directive)) return new Response(null, { status: 204, headers: corsHeaders(origin) });
     report = {
       kind,
       directive,
@@ -136,7 +168,7 @@ Deno.serve(async (req: Request) => {
   });
   if (error) {
     console.error("security report insert failed", error.code || "unknown");
-    return json({ ok: false }, 503);
+    return new Response(JSON.stringify({ ok: false }), { status: 503, headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
 
   return new Response(null, { status: 204 });
