@@ -21,6 +21,7 @@ ALTER TABLE "public"."hq_violations"
   ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX hq_viol_roblox_idx ON public.hq_violations USING btree (lower(roblox));
+CREATE INDEX IF NOT EXISTS hq_violations_profile_id_idx ON public.hq_violations (profile_id) WHERE profile_id IS NOT NULL;
 
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."hq_violations" TO "service_role";
 
