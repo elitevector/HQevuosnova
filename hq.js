@@ -94,8 +94,9 @@
           expires_at: Math.floor(Date.now() / 1000) + (Number(d.expires_in) || 3600) });
         return d.access_token;
       } catch (e) {
-        // При сетевом сбое не стираем refresh token: следующий запрос сможет повторить обновление.
-        return null;
+        // При сетевом сбое используем ещё не истёкший access token; если он уже истёк — явно сообщаем о сети.
+        if (Number(s.expires_at) > Math.floor(Date.now() / 1000)) return s.access_token;
+        throw err("network", "Не удалось обновить сессию из-за проблем с сетью. Повтори позже.");
       } finally {
         clearTimeout(timer);
         refreshInFlight = null;
@@ -107,25 +108,45 @@
     if (typeof name !== "string" || !/^hq_[a-z0-9_]{1,60}$/.test(name)) throw err("bad_request", "Недопустимая операция.");
     var t = await token();
     if (!t) throw err("unauthorized", "Нужно войти через Discord.");
+    var payload;
+    try { payload = JSON.stringify({ p: p || {} }); } catch (e) { throw err("bad_request", "Не удалось подготовить запрос."); }
+    if (payload.length > 131072) throw err("bad_request", "Размер запроса превышает 128 КБ.");
     var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 10000), r, txt;
     try {
       r = await fetch(API + "/rest/v1/rpc/" + name, {
         method: "POST", signal: ctl.signal, cache: "no-store",
         headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + t, "Content-Type": "application/json" },
-        body: JSON.stringify({ p: p || {} })
+        body: payload
       });
+      var declaredLength = Number(r.headers.get("content-length") || 0);
+      if (declaredLength > 6291456) throw err("response_too_large", "Ответ сервера превышает допустимый размер.");
       txt = await r.text();
-    } catch (e) { throw err("network", e.name === "AbortError" ? "Сервер не ответил за 10 секунд. Повтори позже." : "Нет связи с сервером."); }
-    finally { clearTimeout(to); }
+      if (txt.length > 6291456) throw err("response_too_large", "Ответ сервера превышает допустимый размер.");
+    } catch (e) {
+      if (e && e.code) throw e;
+      throw err("network", e.name === "AbortError" ? "Сервер не ответил за 10 секунд. Повтори позже." : "Нет связи с сервером.");
+    } finally { clearTimeout(to); }
     var d = null; try { d = JSON.parse(txt); } catch (e) {}
     if (r.status === 401) { sset(null); throw err("unauthorized", "Сессия закончилась. Войди снова."); }
-    // Не показываем пользователю исходные SQL/PostgREST message и hint: они могут раскрывать структуру БД.
+    // Не показываем исходные SQL/PostgREST message и hint: они могут раскрывать структуру БД.
     if (!r.ok) {
       if (r.status === 429) throw err("rate_limited", "Слишком много запросов. Повтори позже.");
       if (r.status >= 500) throw err("server", "Внутренняя ошибка сервера. Подробности записаны на стороне сервера.");
       throw err("server", "Запрос отклонён сервером (HTTP " + r.status + ").");
     }
-    if (d && d.ok === false) throw err(d.error || "request_failed", d.message || "Операция отклонена.");
+    if (d && d.ok === false) {
+      var code = typeof d.error === "string" && /^[a-z0-9_]{1,40}$/.test(d.error) ? d.error : "request_failed";
+      var messages = {
+        unauthorized: "Нужно войти через Discord.",
+        forbidden: "Недостаточно прав для этого действия.",
+        not_found: "Запись не найдена или недоступна.",
+        invalid_code: "Код доступа неверен, истёк или больше недействителен.",
+        rate_limited: "Слишком много запросов. Повтори позже.",
+        conflict: "Данные уже изменились. Обнови страницу и повтори действие.",
+        bad_request: "Проверь введённые данные."
+      };
+      throw err(code, messages[code] || "Операция отклонена.");
+    }
     return d;
   }
   async function pub(path) {
