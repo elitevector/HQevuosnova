@@ -7,8 +7,9 @@ type Row = Record<string, any>;
 
 /** Все приватные настройки читаются исключительно из Supabase Edge Function Secrets. */
 const env = (name: string): string => (Deno.env.get(name) ?? "").trim();
+const allowedOriginConfig = env("ALLOWED_ORIGIN") || "https://elitevector.github.io";
 const allowedOrigins = new Set(
-  env("ALLOWED_ORIGIN").split(",").map((value) => value.trim()).filter(Boolean).map((value) => {
+  allowedOriginConfig.split(",").map((value) => value.trim()).filter(Boolean).map((value) => {
     const parsed = new URL(value);
     if (parsed.origin !== value || !["https:", "http:"].includes(parsed.protocol)) {
       throw new Error("ALLOWED_ORIGIN must contain exact origins without paths or trailing slashes");
