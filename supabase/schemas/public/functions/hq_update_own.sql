@@ -35,73 +35,9 @@ begin
       d := coalesce(p->>'avatar_data','');
       th := coalesce(nullif(p->>'avatar_thumb',''), case when d = tgt.avatar_data then tgt.avatar_thumb else '' end, '');
       if not coalesce(st.allow_upload, false) and me.role <> 'director' then return hq_err('forbidden','Загрузка аватарок отключена.'); end if;
-      if d !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}
-        return hq_err('bad_avatar','Нужна картинка и JPEG-миниатюра допустимого размера.');
-      end if;
-      update hq_profiles set avatar_kind = 'upload', avatar_id = null, avatar_data = d, avatar_thumb = th, updated_at = now() where id = tgt.id;
-    elsif k = 'url' then
-      d := btrim(coalesce(p->>'avatar_data',''));
-      if not coalesce(st.allow_url, false) and me.role <> 'director' then return hq_err('forbidden','Аватарки по ссылке отключены.'); end if;
-      if not public.hq_ok_image_url(d) then return hq_err('bad_avatar','Картинка должна находиться на сайте EVU HQ (PNG/JPEG/WEBP).'); end if;
-      update hq_profiles set avatar_kind = 'url', avatar_id = null, avatar_data = d, avatar_thumb = '', updated_at = now() where id = tgt.id;
-    else return hq_err('bad_avatar','Неизвестный тип аватарки.'); end if;
-  end if;
-  if p ? 'bio' then fields := fields || jsonb_build_array('bio'); end if;
-  if p ? 'avatar_kind' then fields := fields || jsonb_build_array('avatar_kind'); end if;
-  if jsonb_array_length(fields) > 0 then
-    perform hq_logw(
-      me.name,
-      case
-        when tgt.id = me.id then 'profile_self_edit'
-        when me.role = 'director' then 'profile_edit'
-        else 'profile_avatar_reset'
-      end,
-      tgt.name,
-      jsonb_build_object('fields', fields)
-    );
-  end if;
-  return jsonb_build_object('ok', true);
-end $function$;
-
-GRANT EXECUTE ON FUNCTION "public"."hq_update_own"(jsonb) TO "authenticated";
-GRANT EXECUTE ON FUNCTION "public"."hq_update_own"(jsonb) TO "service_role";
-REVOKE ALL ON FUNCTION "public"."hq_update_own"(jsonb) FROM "postgres";
-GRANT EXECUTE ON FUNCTION "public"."hq_update_own"(jsonb) TO "postgres";
-REVOKE ALL ON FUNCTION "public"."hq_update_own"(jsonb) FROM PUBLIC, "anon"; or length(d) > 40000
-         or th !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}
-        return hq_err('bad_avatar','Нужна картинка и JPEG-миниатюра допустимого размера.');
-      end if;
-      update hq_profiles set avatar_kind = 'upload', avatar_id = null, avatar_data = d, avatar_thumb = th, updated_at = now() where id = tgt.id;
-    elsif k = 'url' then
-      d := btrim(coalesce(p->>'avatar_data',''));
-      if not coalesce(st.allow_url, false) and me.role <> 'director' then return hq_err('forbidden','Аватарки по ссылке отключены.'); end if;
-      if not public.hq_ok_image_url(d) then return hq_err('bad_avatar','Картинка должна находиться на сайте EVU HQ (PNG/JPEG/WEBP).'); end if;
-      update hq_profiles set avatar_kind = 'url', avatar_id = null, avatar_data = d, avatar_thumb = '', updated_at = now() where id = tgt.id;
-    else return hq_err('bad_avatar','Неизвестный тип аватарки.'); end if;
-  end if;
-  if p ? 'bio' then fields := fields || jsonb_build_array('bio'); end if;
-  if p ? 'avatar_kind' then fields := fields || jsonb_build_array('avatar_kind'); end if;
-  if jsonb_array_length(fields) > 0 then
-    perform hq_logw(
-      me.name,
-      case
-        when tgt.id = me.id then 'profile_self_edit'
-        when me.role = 'director' then 'profile_edit'
-        else 'profile_avatar_reset'
-      end,
-      tgt.name,
-      jsonb_build_object('fields', fields)
-    );
-  end if;
-  return jsonb_build_object('ok', true);
-end $function$;
-
-GRANT EXECUTE ON FUNCTION "public"."hq_update_own"(jsonb) TO "authenticated";
-GRANT EXECUTE ON FUNCTION "public"."hq_update_own"(jsonb) TO "service_role";
-REVOKE ALL ON FUNCTION "public"."hq_update_own"(jsonb) FROM "postgres";
-GRANT EXECUTE ON FUNCTION "public"."hq_update_own"(jsonb) TO "postgres";
-REVOKE ALL ON FUNCTION "public"."hq_update_own"(jsonb) FROM PUBLIC, "anon"; or length(th) > 4000 then
-        return hq_err('bad_avatar','Нужна картинка и JPEG-миниатюра допустимого размера.');
+      if d !~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$' or length(d) > 40000
+         or th !~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$' or length(th) > 4000 then
+        return hq_err('bad_avatar','Нужна картинка PNG/JPEG/WEBP и JPEG-миниатюра допустимого размера.');
       end if;
       update hq_profiles set avatar_kind = 'upload', avatar_id = null, avatar_data = d, avatar_thumb = th, updated_at = now() where id = tgt.id;
     elsif k = 'url' then
