@@ -33,6 +33,10 @@ CREATE TABLE "public"."hq_codes" (
 ALTER TABLE "public"."hq_codes"
   ENABLE ROW LEVEL SECURITY;
 
+CREATE INDEX IF NOT EXISTS hq_codes_avatar_id_idx ON public.hq_codes (avatar_id) WHERE avatar_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_codes_punish_id_idx ON public.hq_codes (punish_id) WHERE punish_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_codes_rank_id_idx ON public.hq_codes (rank_id) WHERE rank_id IS NOT NULL;
+
 GRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON TABLE "public"."hq_codes" TO "service_role";
 
 REVOKE ALL ON TABLE "public"."hq_codes" FROM "postgres";
