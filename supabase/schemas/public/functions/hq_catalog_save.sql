@@ -14,7 +14,9 @@ begin
   if length(nm) < 1 then return hq_err('bad_request','Укажи название.'); end if;
   if r ? 'color' and not hq_ok_color(r->>'color') then return hq_err('bad_request','Цвет в формате #RRGGBB.'); end if;
   if r ? 'glyph' and not hq_ok_glyph(r->>'glyph') then return hq_err('bad_request','Неизвестный значок.'); end if;
-  if r ? 'image_url' and coalesce(r->>'image_url','') <> '' and ((r->>'image_url') !~ '^https://[^\s]+$' or length(r->>'image_url') > 500) then return hq_err('bad_request','Ссылка на картинку должна начинаться с https://'); end if;
+  if r ? 'image_url' and coalesce(r->>'image_url','') <> '' and not public.hq_ok_image_url(r->>'image_url') then
+    return hq_err('bad_request','Картинка должна находиться на сайте EVU HQ (PNG/JPEG/WEBP).');
+  end if;
   if tb = 'ranks' then
     if rid is null then insert into hq_ranks (unit, name, short, sort, color) values (left(btrim(coalesce(r->>'unit','')), 40), nm, left(coalesce(r->>'short',''), 10), coalesce(nullif(r->>'sort','')::int, 0), coalesce(nullif(r->>'color',''), '#ffffff')) returning id into o;
     else update hq_ranks set unit = left(btrim(coalesce(r->>'unit','')), 40), name = nm, short = left(coalesce(r->>'short',''), 10), sort = coalesce(nullif(r->>'sort','')::int, 0), color = coalesce(nullif(r->>'color',''), '#ffffff') where id = rid returning id into o; end if;
@@ -26,6 +28,9 @@ begin
     else update hq_punish_types set name = nm, description = left(coalesce(r->>'description',''), 500), severity = least(5, greatest(1, coalesce(nullif(r->>'severity','')::int, 1))), days = nullif(r->>'days','')::int, color = coalesce(nullif(r->>'color',''), '#ff8a8a'), sort = coalesce(nullif(r->>'sort','')::int, 0) where id = rid returning id into o; end if;
   elsif tb = 'avatars' then
     if coalesce(r->>'kind','generated') not in ('generated','image') then return hq_err('bad_request','Неизвестный тип аватарки.'); end if;
+    if coalesce(r->>'kind','generated') = 'image' and not public.hq_ok_image_url(coalesce(r->>'image_url','')) then
+      return hq_err('bad_request','Для аватарки-картинки нужна ссылка на PNG/JPEG/WEBP на сайте EVU HQ.');
+    end if;
     if r ? 'bg' and not hq_ok_color(r->>'bg') then return hq_err('bad_request','Цвет фона в формате #RRGGBB.'); end if;
     if r ? 'fg' and not hq_ok_color(r->>'fg') then return hq_err('bad_request','Цвет значка в формате #RRGGBB.'); end if;
     if rid is null then insert into hq_avatars (name, kind, bg, fg, glyph, image_url, sort) values (nm, coalesce(r->>'kind','generated'), coalesce(nullif(r->>'bg',''), '#111111'), coalesce(nullif(r->>'fg',''), '#f0f0f0'), coalesce(nullif(r->>'glyph',''), 'logo'), coalesce(r->>'image_url',''), coalesce(nullif(r->>'sort','')::int, 0)) returning id into o;
