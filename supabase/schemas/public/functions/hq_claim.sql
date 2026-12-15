@@ -10,9 +10,11 @@ CREATE OR REPLACE FUNCTION public.hq_claim (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare cn text; c public.hq_codes; nm text; rb text; pid uuid; mid uuid; m public.hq_medals; pt public.hq_punish_types; dn text; did text; uid uuid := auth.uid();
+declare g jsonb; cn text; c public.hq_codes; nm text; rb text; pid uuid; mid uuid; m public.hq_medals; pt public.hq_punish_types; dn text; did text; uid uuid := auth.uid();
 begin
   if uid is null then return hq_err('unauthorized','Требуется вход через Discord.'); end if;
+  g := public.hq_guard('claim', 20, p);
+  if g is not null then return g; end if;
   -- Serialize claims per authenticated user to prevent parallel attempts bypassing the limit or double-claiming.
   perform pg_advisory_xact_lock(hashtextextended(uid::text, 0));
   -- Keep the attempt table bounded without deleting recent lockout evidence.
