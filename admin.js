@@ -45,7 +45,7 @@ HQ.boot("staff", function (ctx) {
       h("div", { class: "hq-grid2" }, lbl("Наказание при вступлении", pun), lbl("Причина", punTxt)),
       lbl("Запись в дело", note),
       h("div", { class: "hq-grid2" }, lbl("Срок действия кода, дней", exp), lbl("Сколько человек могут использовать", mx)),
-      h("p", { class: "hq-note" }, "Для роли «Админ» звание, медали и наказание не применяются: админ не состоит в фракции."),
+      h("p", { class: "hq-note" }, "Для роли «Админ» звание, медали и наказание не применяются: админ не состоит в фракции. Коды офицера, командира, директора и админа одноразовые."),
       h("div", { class: "hq-row" }, h("button", { class: "btn solid", type: "button", onclick: act(function () {
         var meds = HQ.$$("input[type=checkbox]", medBox).filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
         return HQ.rpc("hq_code_create", { count: parseInt(count.value, 10) || 1, role: role.value, unit: unit.value, rank_id: rank.value || null, new_rank_name: newRank.value, name_hint: nameHint.value,
