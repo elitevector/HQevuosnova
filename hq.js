@@ -1,7 +1,7 @@
 // EVU HQ: общий код (вход через Discord, вызовы функций, аватарки, оформление страниц)
 (function () {
   "use strict";
-  var K = window.EVU_CONFIG || {}, API = String(K.SUPABASE_URL || "").replace(/\/$/, ""), SKEY = "evu_hq_session";
+  var K = window.EVU_CONFIG || {}, API = String(K.SUPABASE_URL || "").replace(/\/$/, ""), SKEY = "evu_hq_session", PKCE_KEY = "evu_hq_pkce_verifier";
   var $ = function (s, c) { return (c || document).querySelector(s); };
   var $$ = function (s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); };
 
@@ -62,12 +62,63 @@
   /* ---------- сессия и вызовы ---------- */
   function sget() { try { return JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) { return null; } }
   function sset(s) { if (s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY); }
-  function fromHash() {
+  async function fromHash() {
+    // Supabase PKCE redirects with a short-lived authorization code in the query string.
+    var callbackUrl = new URL(location.href);
+    var authCode = callbackUrl.searchParams.get("code");
+    if (authCode) {
+      callbackUrl.searchParams.delete("code");
+      callbackUrl.searchParams.delete("state");
+      history.replaceState(null, "", callbackUrl.pathname + callbackUrl.search + callbackUrl.hash);
+      var verifier = "";
+      try { verifier = sessionStorage.getItem(PKCE_KEY) || ""; sessionStorage.removeItem(PKCE_KEY); } catch (e) {}
+      if (!verifier) {
+        setTimeout(function () { toast("Не найден ключ проверки входа. Начни вход через Discord заново.", true); }, 100);
+        return false;
+      }
+      var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 10000);
+      try {
+        var response = await fetch(API + "/auth/v1/token?grant_type=pkce", {
+          method: "POST", signal: ctl.signal, cache: "no-store",
+          headers: { apikey: K.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ auth_code: authCode, code_verifier: verifier })
+        });
+        var session = await response.json();
+        if (!response.ok || !session || typeof session.access_token !== "string" ||
+            typeof session.refresh_token !== "string") {
+          throw new Error("Supabase не принял одноразовый код входа (HTTP " + response.status + ").");
+        }
+        sset({ access_token: session.access_token, refresh_token: session.refresh_token,
+          expires_at: Math.floor(Date.now() / 1000) + (Number(session.expires_in) || 3600) });
+        return true;
+      } catch (e) {
+        setTimeout(function () {
+          toast(e && e.name === "AbortError" ? "Сервер входа не ответил. Повтори вход." : (e.message || "Не удалось завершить вход."), true);
+        }, 100);
+        return false;
+      } finally { clearTimeout(timer); }
+    }
+
+    var authError = callbackUrl.searchParams.get("error_description") || callbackUrl.searchParams.get("error");
+    if (authError) {
+      callbackUrl.searchParams.delete("error");
+      callbackUrl.searchParams.delete("error_description");
+      callbackUrl.searchParams.delete("error_code");
+      history.replaceState(null, "", callbackUrl.pathname + callbackUrl.search + callbackUrl.hash);
+      setTimeout(function () { toast("Вход не удался: " + String(authError).slice(0, 160), true); }, 100);
+      return false;
+    }
+
+    // One-time compatibility for an OAuth flow started by the previous deployed build.
     if (!/access_token=|error_description=/.test(location.hash)) return false;
     var q = new URLSearchParams(location.hash.slice(1));
     var at = q.get("access_token");
-    if (at) sset({ access_token: at, refresh_token: q.get("refresh_token"), expires_at: Math.floor(Date.now() / 1000) + (parseInt(q.get("expires_in"), 10) || 3600) });
-    else if (q.get("error_description")) setTimeout(function () { toast("Вход не удался: " + q.get("error_description"), true); }, 300);
+    if (at && q.get("refresh_token")) {
+      sset({ access_token: at, refresh_token: q.get("refresh_token"),
+        expires_at: Math.floor(Date.now() / 1000) + (parseInt(q.get("expires_in"), 10) || 3600) });
+    } else if (q.get("error_description")) {
+      setTimeout(function () { toast("Вход не удался: " + q.get("error_description").slice(0, 160), true); }, 100);
+    }
     history.replaceState(null, "", location.pathname + location.search);
     return !!at;
   }
@@ -163,9 +214,27 @@
       return JSON.parse(raw);
     } finally { clearTimeout(timer); }
   }
-  function login() {
+  async function login() {
     if (!API) { toast("Впиши SUPABASE_URL и SUPABASE_ANON_KEY в config.js", true); return; }
-    location.href = API + "/auth/v1/authorize?provider=discord&redirect_to=" + encodeURIComponent(location.origin + location.pathname);
+    try {
+      if (!window.crypto || !crypto.subtle || !crypto.getRandomValues) throw new Error("Браузер не поддерживает безопасный PKCE-вход.");
+      var random = new Uint8Array(32);
+      crypto.getRandomValues(random);
+      var verifier = btoa(String.fromCharCode.apply(null, Array.from(random))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      var digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      var challengeBytes = new Uint8Array(digest);
+      var challenge = btoa(String.fromCharCode.apply(null, Array.from(challengeBytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      sessionStorage.setItem(PKCE_KEY, verifier);
+      var authorize = new URL(API + "/auth/v1/authorize");
+      authorize.searchParams.set("provider", "discord");
+      authorize.searchParams.set("redirect_to", location.origin + location.pathname);
+      authorize.searchParams.set("code_challenge", challenge);
+      authorize.searchParams.set("code_challenge_method", "s256");
+      location.assign(authorize.toString());
+    } catch (e) {
+      try { sessionStorage.removeItem(PKCE_KEY); } catch (ignore) {}
+      toast(e && e.message ? e.message : "Не удалось начать безопасный вход.", true);
+    }
   }
   async function logout() {
     // Сначала локально удаляем токены: даже при сетевой ошибке браузер больше не использует сессию.
@@ -635,7 +704,7 @@
   /* ---------- запуск страницы ---------- */
   // need: "member" (любой с делом), "staff" (админ или директор), "director"
   async function boot(need, cb) {
-    fromHash(); splash();
+    await fromHash(); splash();
     var root = $("#root");
     if (!sget()) return gate("Вход в штаб", "Для доступа нужен вход через Discord.", true);
     root.replaceChildren(skeleton());
