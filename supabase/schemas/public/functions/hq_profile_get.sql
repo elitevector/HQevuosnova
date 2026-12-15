@@ -42,6 +42,7 @@ begin
     'avatar_kind', t.avatar_kind,
     'avatar_id', t.avatar_id,
     'avatar_data', t.avatar_data,
+    'avatar_thumb', t.avatar_thumb,
     'bio', t.bio,
     'staff_notes', t.staff_notes,
     'joined_at', t.joined_at,
