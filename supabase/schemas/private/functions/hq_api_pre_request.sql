@@ -55,12 +55,9 @@ BEGIN
             DETAIL = '{"status":413}';
   END IF;
 
-  -- Prefer Cloudflare's edge-provided client IP; fall back to the
-  -- first X-Forwarded-For value used by Supabase's documented pattern.
+  -- Trust only the edge-provided Cloudflare address. Never derive the rate-limit
+  -- identity from X-Forwarded-For, which may contain caller-controlled values.
   v_ip_text := nullif(btrim(v_headers->>'cf-connecting-ip'), '');
-  IF v_ip_text IS NULL THEN
-    v_ip_text := nullif(btrim(split_part(coalesce(v_headers->>'x-forwarded-for',''), ',', 1)), '');
-  END IF;
 
   BEGIN
     IF v_ip_text IS NOT NULL THEN
