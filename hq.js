@@ -96,7 +96,15 @@
     if (!API) { toast("Впиши SUPABASE_URL и SUPABASE_ANON_KEY в config.js", true); return; }
     location.href = API + "/auth/v1/authorize?provider=discord&redirect_to=" + encodeURIComponent(location.origin + location.pathname);
   }
-  async function logout() {\n    // Сначала локально удаляем токены: даже при сетевой ошибке браузер больше не использует сессию.\n    var s = sget(); sset(null);\n    // Отзываем refresh-сессию на стороне Supabase, а не только забываем её в этом браузере.\n    if (s && s.access_token && API) {\n      try { await fetch(API + "/auth/v1/logout", { method: "POST", headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + s.access_token } }); } catch (e) {}\n    }\n    location.href = "index.html";\n  }
+  async function logout() {
+    // Сначала локально удаляем токены: даже при сетевой ошибке браузер больше не использует сессию.
+    var s = sget(); sset(null);
+    // Отзываем refresh-сессию на стороне Supabase, а не только забываем её в этом браузере.
+    if (s && s.access_token && API) {
+      try { await fetch(API + "/auth/v1/logout", { method: "POST", headers: { apikey: K.SUPABASE_ANON_KEY, Authorization: "Bearer " + s.access_token } }); } catch (e) {}
+    }
+    location.href = "index.html";
+  }
   function safeUrl(u) { try { var x = new URL(u, location.href); return x.protocol === "https:" ? x.href : ""; } catch (e) { return ""; } }
 
   /* ---------- справочники текста ---------- */
