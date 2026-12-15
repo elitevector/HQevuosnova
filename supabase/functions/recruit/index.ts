@@ -371,6 +371,7 @@ async function setStatus(app: Row, status: string, note: unknown, me: Me): Promi
   if (!result?.ok || !result.application) {
     if (result?.error === "conflict") throw new Fail("conflict", "Заявка уже изменена другим администратором. Обнови данные и повтори действие.", 409);
     if (result?.error === "not_found") throw new Fail("not_found", "Заявка не найдена.", 404);
+    if (result?.error === "notes_limit") throw new Fail("notes_limit", "В истории заявки достигнут лимит 500 записей.", 409);
     throw new Fail("bad_request", "Сервер отклонил изменение статуса.", 400);
   }
   const data = result.application as Row;
@@ -451,6 +452,7 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
       if (error) throw error;
       if (!result?.ok || !result.application) {
         if (result?.error === "not_found") throw new Fail("not_found", "Заявка не найдена.", 404);
+        if (result?.error === "notes_limit") throw new Fail("notes_limit", "В истории заявки достигнут лимит 500 записей.", 409);
         throw new Fail("bad_request", "Сервер отклонил добавление заметки.", 400);
       }
       return { app: result.application as Row };
