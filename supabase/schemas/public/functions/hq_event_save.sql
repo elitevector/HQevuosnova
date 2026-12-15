@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_event_save (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); e jsonb := coalesce(p->'event', '{}'::jsonb); eid uuid := nullif(e->>'id','')::uuid; r uuid; kd text := e->>'kind';
+declare g jsonb; me public.hq_profiles := public.hq_me(); e jsonb := coalesce(p->'event', '{}'::jsonb); eid uuid := nullif(e->>'id','')::uuid; r uuid; kd text := e->>'kind';
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   if kd not in ('join','promotion','demotion','medal','punishment','note','staff_note') then return hq_err('bad_request','Неизвестный вид записи.'); end if;
   if eid is null then
