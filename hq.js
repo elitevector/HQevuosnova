@@ -368,7 +368,7 @@
     }
     var grid = h("div", { class: "hq-picks" });
     ctx.avatars.forEach(function (a) {
-      grid.append(h("button", { type: "button", class: "hq-pick", title: a.name, onclick: function () { selectionVersion++; st.avatar_kind = "preset"; st.avatar_id = a.id; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } },
+      grid.append(h("button", { type: "button", class: "hq-pick", title: a.name, onclick: function () { selectionVersion++; pending = Promise.resolve(true); st.avatar_kind = "preset"; st.avatar_id = a.id; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } },
         avatar({ name: prof.name, avatar_kind: "preset", avatar_id: a.id }, ctx.avatars, 52)));
     });
     var file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, onchange: function () {
@@ -390,10 +390,10 @@
     if (opts.url) row.append(url, h("button", { type: "button", class: "btn sm dim", onclick: function () {
       var u = safeImageUrl(url.value.trim());
       if (!u) return toast("Изображение должно находиться на домене сайта штаба.", true);
-      selectionVersion++;
+      selectionVersion++; pending = Promise.resolve(true);
       st.avatar_kind = "url"; st.avatar_id = null; st.avatar_data = u; st.avatar_thumb = ""; draw();
     } }, "Использовать ссылку"));
-    row.append(h("button", { type: "button", class: "btn sm dim", onclick: function () { selectionVersion++; st.avatar_kind = "none"; st.avatar_id = null; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } }, "Без аватарки"));
+    row.append(h("button", { type: "button", class: "btn sm dim", onclick: function () { selectionVersion++; pending = Promise.resolve(true); st.avatar_kind = "none"; st.avatar_id = null; st.avatar_data = ""; st.avatar_thumb = ""; draw(); } }, "Без аватарки"));
     draw();
     return {
       el: h("div", { class: "hq-picker" }, prev, h("div", null, h("span", { class: "hq-lbl" }, "Заготовки"), grid, h("span", { class: "hq-lbl" }, "Своя картинка"), row)),
