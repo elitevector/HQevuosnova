@@ -19,10 +19,10 @@ begin
       'bio', me.bio, 'joined_at', me.joined_at, 'created_at', me.created_at, 'updated_at', me.updated_at
     ) end,
     'settings', to_jsonb(st) - 'id',
-    'ranks', coalesce((select jsonb_agg(to_jsonb(r) order by r.unit, r.sort) from hq_ranks r), '[]'),
-    'medals', coalesce((select jsonb_agg(to_jsonb(m) order by m.sort, m.name) from hq_medals m), '[]'),
-    'punish', coalesce((select jsonb_agg(to_jsonb(x) order by x.sort, x.name) from hq_punish_types x), '[]'),
-    'avatars', coalesce((select jsonb_agg(to_jsonb(a) order by a.sort, a.name) from hq_avatars a), '[]'));
+    'ranks', coalesce((select jsonb_agg(to_jsonb(r) order by r.unit, r.sort) from (select * from hq_ranks order by unit, sort limit 500) r), '[]'),
+    'medals', coalesce((select jsonb_agg(to_jsonb(m) order by m.sort, m.name) from (select * from hq_medals order by sort, name limit 500) m), '[]'),
+    'punish', coalesce((select jsonb_agg(to_jsonb(x) order by x.sort, x.name) from (select * from hq_punish_types order by sort, name limit 500) x), '[]'),
+    'avatars', coalesce((select jsonb_agg(to_jsonb(a) order by a.sort, a.name) from (select * from hq_avatars order by sort, name limit 500) a), '[]'));
 end $function$;
 
 GRANT EXECUTE ON FUNCTION "public"."hq_init"(jsonb) TO "authenticated";
