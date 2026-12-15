@@ -95,7 +95,8 @@ HQ.boot("staff", function (ctx) {
               h("button", { class: "hq-link", type: "button", onclick: act(function () { return HQ.confirm("Удалить личное дело «" + x.name + "» насовсем? Все медали, наказания и история будут потеряны, вернуть их нельзя.", { title: "Удаление дела", ok: "Удалить насовсем", danger: true }).then(function (ok) { if (!ok) return; return HQ.rpc("hq_profile_delete", { id: x.id }).then(function () { r.items = r.items.filter(function (z) { return z.id !== x.id; }); draw(); }); }); }) }, "Удалить")))));
         });
       }
-      body.replaceChildren(h("div", { class: "hq-filters" }, q), h("div", { class: "hq-scroll" }, h("table", { class: "hq-table" }, h("thead", null, h("tr", null, ["", "Имя", "Роль", "Подразделение, звание", "Статус", ""].map(function (x) { return h("th", null, x); }))), tb)));
+      body.replaceChildren(r.truncated ? h("p", { class: "hq-note" }, "В выборке первые 1000 личных дел. Остальные записи не показаны.") : null,
+        h("div", { class: "hq-filters" }, q), h("div", { class: "hq-scroll" }, h("table", { class: "hq-table" }, h("thead", null, h("tr", null, ["", "Имя", "Роль", "Подразделение, звание", "Статус", ""].map(function (x) { return h("th", null, x); }))), tb)));
       draw();
     }, function (e) { body.replaceChildren(h("p", { class: "hq-err" }, e.message)); });
   }
