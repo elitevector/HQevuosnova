@@ -63,11 +63,10 @@ HQ.boot("staff", function (ctx) {
         r.items.forEach(function (c) {
           var st = c.revoked ? ["отозван", "bad"] : c.uses >= c.max_uses ? ["использован", ""] : (c.expires_at && new Date(c.expires_at) <= now) ? ["истёк", "warn"] : ["активен " + c.uses + "/" + c.max_uses, "good"];
           var rk = ctx.ranksById[c.rank_id];
-          tb.append(h("tr", null, h("td", null, h("span", { class: "hq-code" }, c.code)), h("td", null, c.label || c.name_hint || "-"), h("td", null, HQ.ROLE[c.role] + (c.unit ? " | " + c.unit : "") + (rk ? " | " + rk.name : "")),
+          tb.append(h("tr", null, h("td", null, h("span", { class: "hq-note" }, "секрет не раскрывается")), h("td", null, c.label || c.name_hint || "-"), h("td", null, HQ.ROLE[c.role] + (c.unit ? " | " + c.unit : "") + (rk ? " | " + rk.name : "")),
             h("td", null, h("span", { class: "hq-chip " + st[1] }, st[0])), h("td", null, HQ.fmt(c.created_at)),
-            h("td", null, h("div", { class: "hq-row" }, h("button", { class: "hq-link", type: "button", onclick: function () { copy(c.code); } }, "Копировать"),
-              h("button", { class: "hq-link", type: "button", onclick: act(function () { return HQ.rpc("hq_code_revoke", { id: c.id, revoke: !c.revoked }).then(loadList); }) }, c.revoked ? "Вернуть" : "Отозвать"),
-              h("button", { class: "hq-link", type: "button", onclick: act(function () { return HQ.confirm("Удалить код " + c.code + " насовсем? Его нельзя будет вернуть.", { title: "Удаление кода", ok: "Удалить", danger: true }).then(function (ok) { if (!ok) return; return HQ.rpc("hq_code_revoke", { id: c.id, delete: true }).then(loadList); }); }) }, "Удалить")))));
+            h("td", null, h("div", { class: "hq-row" }, h("button", { class: "hq-link", type: "button", onclick: act(function () { return HQ.rpc("hq_code_revoke", { id: c.id, revoke: !c.revoked }).then(loadList); }) }, c.revoked ? "Вернуть" : "Отозвать"),
+              h("button", { class: "hq-link", type: "button", onclick: act(function () { return HQ.confirm("Удалить этот код насовсем? Его нельзя будет вернуть.", { title: "Удаление кода", ok: "Удалить", danger: true }).then(function (ok) { if (!ok) return; return HQ.rpc("hq_code_revoke", { id: c.id, delete: true }).then(loadList); }); }) }, "Удалить")))));
         });
         listBox.replaceChildren(h("h2", { class: "hq-sec" }, "Выданные коды"), h("div", { class: "hq-scroll" }, h("table", { class: "hq-table" },
           h("thead", null, h("tr", null, ["Код", "Для кого", "Роль, звание", "Статус", "Создан", ""].map(function (x) { return h("th", null, x); }))), tb)));
