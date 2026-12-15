@@ -37,7 +37,7 @@ HQ.boot("member", function (ctx) {
       }
       var totals = items.reduce(function (s, x) { s.act += x.status === "active" ? 1 : 0; s.med += x.medals || 0; s.pun += x.punish || 0; return s; }, { act: 0, med: 0, pun: 0 });
       var stats = h("div", { class: "hq-stats" }, HQ.stat("В списке", items.length), HQ.stat("На службе", totals.act), HQ.stat("Медалей выдано", totals.med), staff ? HQ.stat("Действующих наказаний", totals.pun) : null);
-      var truncNote = r.truncated ? h("p", { class: "hq-note" }, "Показаны первые 1000 личных дел. Используй поиск и фильтры для уточнения списка.") : null;
+      var truncNote = r.truncated ? h("p", { class: "hq-note" }, "Показаны первые 1000 личных дел. Остальные записи скрыты ограничением ответа; поиск работает только по показанным записям.") : null;
       root.replaceChildren(tabs("roster"), h("h1", { class: "hq-h" }, "Состав"), stats, truncNote, h("div", { class: "hq-filters" }, q, unit, role, st), list);
       HQ.scramble(HQ.$(".hq-h", root));
       draw();
