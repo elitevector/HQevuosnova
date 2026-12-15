@@ -14,7 +14,8 @@ begin
   if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
   return jsonb_build_object('ok', true, 'items', coalesce((
     select jsonb_agg(jsonb_build_object(
-      'id', l.id, 'at', l.at, 'actor', l.actor, 'action', l.action, 'target', l.target
+      'id', l.id, 'at', l.at, 'actor', l.actor, 'action', l.action,
+      'target', regexp_replace(coalesce(l.target,''), 'EVU-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}', 'EVU invitation code [redacted]', 'gi')
     ) order by l.at desc)
     from (select * from hq_log order by at desc limit least(500, greatest(1, coalesce(nullif(p->>'limit','')::int, 200)))) l
   ), '[]'));
