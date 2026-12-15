@@ -10,16 +10,17 @@ HQ.boot("director", function (ctx) {
     if (t === "profiles") profiles(); else if (t === "texts") texts(); else catalog(t);
   }
   function lbl(t, el) { return h("label", null, h("span", { class: "hq-lbl" }, t), el); }
+  function hexColor(value, fallback) { return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : (fallback || "#ffffff"); }
 
   /* ---------- справочники ---------- */
   var glyphOpts = HQ.GLYPHS.map(function (g) { return [g, HQ.GLYPH_RU[g]]; });
   var CATS = {
     ranks: { name: "звание", fields: [["unit", "Подразделение (пусто = для всех)", "text", { list: "uDl" }], ["name", "Название", "text"], ["short", "Сокращение", "text"], ["sort", "Порядок (больше значит выше)", "number"], ["color", "Цвет", "color"]], def: { unit: "", name: "", short: "", sort: 1, color: "#ffffff" },
-      preview: function (r) { return h("span", { class: "hq-chip" }, h("i", { style: "--c:" + r.color }), r.name || "Звание"); }, sub: function (r) { return (r.unit || "для всех") + " | порядок " + r.sort; } },
+      preview: function (r) { return h("span", { class: "hq-chip" }, h("i", { style: "--c:" + hexColor(r.color, "#ffffff") }), r.name || "Звание"); }, sub: function (r) { return (r.unit || "для всех") + " | порядок " + r.sort; } },
     medals: { name: "медаль", fields: [["name", "Название", "text"], ["description", "Описание", "area"], ["glyph", "Значок", "select", glyphOpts], ["color", "Цвет", "color"], ["image_url", "Своя картинка (https://, вместо значка)", "text"], ["tier", "Ранг (1 до 5)", "number"], ["sort", "Порядок", "number"]], def: { name: "", description: "", glyph: "star", color: "#d9d9d9", image_url: "", tier: 1, sort: 1 },
       preview: function (r) { return HQ.medal(r, 64); }, sub: function (r) { return r.description || ""; } },
     punish: { name: "вид наказания", fields: [["name", "Название", "text"], ["description", "Описание", "area"], ["severity", "Тяжесть (1 до 5)", "number"], ["days", "Срок в днях (пусто = бессрочно)", "number"], ["color", "Цвет", "color"], ["sort", "Порядок", "number"]], def: { name: "", description: "", severity: 1, days: "", color: "#ff8a8a", sort: 1 },
-      preview: function (r) { return h("span", { class: "hq-chip", style: "border-color:" + r.color + ";color:" + r.color }, r.name || "Наказание"); }, sub: function (r) { return "тяжесть " + r.severity + (r.days ? " | " + r.days + " дн." : " | бессрочно"); } },
+      preview: function (r) { return h("span", { class: "hq-chip", style: "border-color:" + hexColor(r.color, "#ff8a8a") + ";color:" + hexColor(r.color, "#ff8a8a") }, r.name || "Наказание"); }, sub: function (r) { return "тяжесть " + r.severity + (r.days ? " | " + r.days + " дн." : " | бессрочно"); } },
     avatars: { name: "аватарку", fields: [["name", "Название", "text"], ["kind", "Вид", "select", [["generated", "Нарисованная (цвета и значок)"], ["image", "Картинка по ссылке"]]], ["bg", "Цвет фона", "color"], ["fg", "Цвет значка", "color"], ["glyph", "Значок", "select", glyphOpts], ["image_url", "Ссылка на картинку (для вида «Картинка»)", "text"], ["sort", "Порядок", "number"]], def: { name: "", kind: "generated", bg: "#111111", fg: "#f0f0f0", glyph: "logo", image_url: "", sort: 1 },
       preview: function (r) { return HQ.avatar({ name: r.name || "Имя", avatar_kind: "preset", avatar_id: "tmp" }, [Object.assign({ id: "tmp" }, r)], 80); }, sub: function (r) { return r.kind === "image" ? "картинка" : HQ.GLYPH_RU[r.glyph]; } }
   };
@@ -48,7 +49,11 @@ HQ.boot("director", function (ctx) {
         h("div", { class: "hq-row", style: "margin-bottom:14px" }, h("span", { class: "hq-lbl", style: "margin:0" }, "Предпросмотр"), prevBox), grid,
         h("div", { class: "hq-row", style: "margin-top:16px" },
           h("button", { class: "btn solid sm", type: "button", onclick: act(function () {
-            return HQ.rpc("hq_catalog_save", { table: key, row: read() }).then(function () { return HQ.reloadCtx(ctx); }).then(function () { items = ctx[key]; render(Object.assign({}, C.def)); drawList(); });
+            var row = read();
+            if ((key === "avatars" || key === "medals") && row.image_url && !HQ.safeImageUrl(row.image_url)) {
+              HQ.toast("Картинка должна находиться на домене сайта штаба.", true); return;
+            }
+            return HQ.rpc("hq_catalog_save", { table: key, row: row }).then(function () { return HQ.reloadCtx(ctx); }).then(function () { items = ctx[key]; render(Object.assign({}, C.def)); drawList(); });
           }, "Сохранено") }, "Сохранить"),
           cur.id ? h("button", { class: "btn sm dim", type: "button", onclick: function () { render(Object.assign({}, C.def)); } }, "Новая запись") : null,
           cur.id ? h("button", { class: "btn sm danger", type: "button", onclick: act(function () {
