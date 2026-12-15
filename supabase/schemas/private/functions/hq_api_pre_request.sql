@@ -113,5 +113,8 @@ BEGIN
 END
 $function$;
 
-GRANT USAGE ON SCHEMA private TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION private.hq_api_pre_request() TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION private.hq_api_pre_request()
+  FROM PUBLIC, anon, authenticated, service_role, authenticator;
+GRANT USAGE ON SCHEMA private TO anon, authenticated, service_role, authenticator;
+GRANT EXECUTE ON FUNCTION private.hq_api_pre_request()
+  TO anon, authenticated, service_role, authenticator;
