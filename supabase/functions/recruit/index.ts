@@ -237,8 +237,9 @@ async function candidate(u: AuthUser, body: Row): Promise<Response> {
     }).select("id").single();
     if (ie || !app) {
       await sb.rpc("release_lock", { p_discord: u.discord_id }); // не блокируем кандидата из-за нашей ошибки
-      await sb.from("admin_log").insert({ action: "notify_error", admin_name: "system", details: { stage: "submit", error: ie?.message ?? "insert failed", discord_id: u.discord_id } });
-      await notify("error", { title: "Ошибка обработки заявки", description: ie?.message ?? "insert failed", fields: [{ name: "Discord ID", value: u.discord_id }] });
+      const errorCode = /^[A-Z0-9]{5,8}$/.test(String(ie?.code ?? "")) ? String(ie.code) : "DB_WRITE_FAILED";
+      await sb.from("admin_log").insert({ action: "notify_error", admin_name: "system", details: { stage: "submit", error_code: errorCode } });
+      await notify("error", { title: "Ошибка обработки заявки", description: "База данных отклонила сохранение. Код: " + errorCode });
       return json({ error: "server", message: "Не удалось сохранить заявку. Попробуйте ещё раз." }, 500);
     }
     await sb.from("submission_locks").update({ last_application: app.id }).eq("discord_id", u.discord_id);
@@ -356,13 +357,23 @@ async function applyRole(app: Row, me: Me, action: "role" | "role_retry"): Promi
 async function setStatus(app: Row, status: string, note: unknown, me: Me): Promise<{ app: Row; role: RoleResult | null }> {
   if (!STATUSES.includes(status)) throw new Fail("bad_status", "Неизвестный статус.");
   const now = new Date().toISOString();
-  const notes: Row[] = Array.isArray(app.notes) ? [...app.notes] : [];
   const text = String(note ?? "").trim().slice(0, 2000);
-  if (text) notes.push({ id: crypto.randomUUID(), at: now, by: me.name, text });
-  const { data, error } = await sb.from("applications")
-    .update({ status, notes, reviewed_by: me.name, reviewed_at: now }).eq("id", app.id).select("*").single();
-  if (error || !data) throw error ?? new Fail("server", "Не удалось сохранить статус.", 500);
-  await log(me, app.id, "status", { from: app.status, to: status, note: text });
+  const { data: result, error } = await sb.rpc("evu_recruit_set_status_atomic", {
+    p_application_id: app.id,
+    p_expected_status: app.status,
+    p_status: status,
+    p_note: text,
+    p_reviewer_name: me.name,
+    p_reviewer_discord_id: me.discord_id,
+    p_reviewed_at: now,
+  });
+  if (error) throw error;
+  if (!result?.ok || !result.application) {
+    if (result?.error === "conflict") throw new Fail("conflict", "Заявка уже изменена другим администратором. Обнови данные и повтори действие.", 409);
+    if (result?.error === "not_found") throw new Fail("not_found", "Заявка не найдена.", 404);
+    throw new Fail("bad_request", "Сервер отклонил изменение статуса.", 400);
+  }
+  const data = result.application as Row;
 
   let cur: Row = data, role: RoleResult | null = null;
   if (status === "accepted") {
@@ -433,12 +444,16 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
     case "add_note": {
       const app = await getApp(p.id), text = String(p.text ?? "").trim().slice(0, 2000);
       if (!text) throw new Fail("empty", "Пустая заметка.");
-      const notes: Row[] = Array.isArray(app.notes) ? [...app.notes] : [];
-      notes.push({ id: crypto.randomUUID(), at: new Date().toISOString(), by: me.name, text });
-      const { data, error } = await sb.from("applications").update({ notes }).eq("id", app.id).select("*").single();
+      const { data: result, error } = await sb.rpc("evu_recruit_add_note_atomic", {
+        p_application_id: app.id, p_note: text,
+        p_reviewer_name: me.name, p_reviewer_discord_id: me.discord_id,
+      });
       if (error) throw error;
-      await log(me, app.id, "note");
-      return { app: data };
+      if (!result?.ok || !result.application) {
+        if (result?.error === "not_found") throw new Fail("not_found", "Заявка не найдена.", 404);
+        throw new Fail("bad_request", "Сервер отклонил добавление заметки.", 400);
+      }
+      return { app: result.application as Row };
     }
 
     case "retry_role": {
