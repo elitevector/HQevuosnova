@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_viol_list (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); q text := lower(btrim(coalesce(p->>'q',''))); st text := nullif(p->>'status','');
+declare g jsonb; me public.hq_profiles := public.hq_me(); q text := lower(btrim(coalesce(p->>'q',''))); st text := nullif(p->>'status','');
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('read', 120, p);
+  if g is not null then return g; end if;
   if me.id is null or me.role not in ('admin','director') then return hq_err('forbidden','Раздел для админов и директора.'); end if;
   if length(q) > 80 then return hq_err('bad_request','Поисковый запрос слишком длинный (максимум 80 символов).'); end if;
   if st is not null and st not in ('open','appealed','resolved') then return hq_err('bad_request','Неизвестный статус.'); end if;
