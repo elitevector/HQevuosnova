@@ -48,7 +48,7 @@ async function authUser(req: Request): Promise<AuthUser | null> {
   const idn = (u.identities ?? []).find((i) => i.provider === "discord");
   // Never fall back to user_metadata: users can edit it themselves.
   const discord_id = String(idn?.provider_id ?? idn?.identity_data?.provider_id ?? idn?.identity_data?.sub ?? "");
-  if (!/^\d{5,25}$/.test(discord_id)) return null;
+  if (!/^\d{17,20}$/.test(discord_id)) return null;
   const name = String(m.custom_claims?.global_name ?? m.full_name ?? m.name ?? m.user_name ?? "Discord user").slice(0, 80);
   return { id: u.id, discord_id, name };
 }
@@ -479,14 +479,23 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
       let imported = 0, skipped = 0;
       const rows: Row[] = [];
       for (const it of items as Row[]) {
-        if (!it || typeof it.roblox !== "string" || !it.roblox.trim() || !it.answers || typeof it.answers !== "object") { skipped++; continue; }
+        if (!it || typeof it !== "object" || Array.isArray(it) ||
+            !/^\d{17,20}$/.test(String(it.discord_id ?? "")) ||
+            typeof it.discord_name !== "string" || it.discord_name.trim().length < 2 || it.discord_name.length > 80 ||
+            typeof it.roblox !== "string" || it.roblox.trim().length < 3 || it.roblox.trim().length > 40 ||
+            !it.answers || typeof it.answers !== "object" || Array.isArray(it.answers)) {
+          skipped++; continue;
+        }
         const answers: Record<string, string> = {};
-        for (let n = 1; n <= 20; n++) { const v = it.answers["q" + n]; answers["q" + n] = (typeof v === "string" || typeof v === "number" ? String(v) : "").slice(0, 2500); }
+        for (let n = 1; n <= 20; n++) {
+          const key = "q" + n, v = it.answers[key], question = QUESTIONS[n - 1];
+          answers[key] = (typeof v === "string" || typeof v === "number" ? String(v).trim() : "").slice(0, question.max ?? 2000);
+        }
         const created = new Date(it.created_at);
         rows.push({
-          discord_id: String(it.discord_id ?? "").slice(0, 25), discord_name: String(it.discord_name ?? "").slice(0, 80),
-          roblox: it.roblox.trim().slice(0, 40), answers,
-          status: STATUSES.includes(it.status) ? it.status : "new",
+          discord_id: String(it.discord_id), discord_name: it.discord_name.trim().slice(0, 80),
+          roblox: it.roblox.trim(), answers,
+          status: typeof it.status === "string" && STATUSES.includes(it.status) ? it.status : "new",
           created_at: isNaN(created.getTime()) ? new Date().toISOString() : created.toISOString(), source: "import",
         });
       }
