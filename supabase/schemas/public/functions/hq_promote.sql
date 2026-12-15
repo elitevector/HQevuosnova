@@ -6,9 +6,11 @@ CREATE OR REPLACE FUNCTION public.hq_promote (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); t public.hq_profiles; nr public.hq_ranks; orr public.hq_ranks; kind text; u text;
+declare g jsonb; me public.hq_profiles := public.hq_me(); t public.hq_profiles; nr public.hq_ranks; orr public.hq_ranks; kind text; u text;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
+  g := public.hq_guard('write', 60, p);
+  if g is not null then return g; end if;
   if me.id is null then return hq_err('no_profile','Сначала введи код доступа.'); end if;
   if hq_level(me.role) < 4 then return hq_err('forbidden','Повышать может командир или директор.'); end if;
   select * into t from hq_profiles where id = nullif(p->>'profile_id','')::uuid;
