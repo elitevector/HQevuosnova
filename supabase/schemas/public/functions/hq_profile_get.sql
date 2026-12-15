@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION public.hq_profile_get (
   RETURNS jsonb
   LANGUAGE plpgsql
   SECURITY DEFINER
-  SET search_path TO 'public', 'extensions'
+  SET search_path TO 'pg_catalog'
   AS $function$
 DECLARE
   g jsonb;
