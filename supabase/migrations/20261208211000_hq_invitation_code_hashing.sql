@@ -20,7 +20,14 @@ WHERE action = 'claim' AND target LIKE 'EVU-%';
 -- This migration updates the live database only when explicitly applied.
 
 -- Use the Supabase-managed Discord identity, never user-editable user_metadata.
-CREATE OR REPLACE FUNCTION public.hq_claim (
+
+-- Keep public wrappers unchanged: they continue to call hq_guard before these
+-- internal implementations. Never replace the public RPC wrappers with bodies.
+-- EVU HQ security hardening.
+-- This migration updates the live database only when explicitly applied.
+
+-- Use the Supabase-managed Discord identity, never user-editable user_metadata.
+CREATE OR REPLACE FUNCTION public.hq_claim_impl (
   p jsonb DEFAULT '{}'::jsonb
 )
   RETURNS jsonb
@@ -31,7 +38,7 @@ CREATE OR REPLACE FUNCTION public.hq_claim (
 declare cn text; c public.hq_codes; nm text; rb text; pid uuid; mid uuid; m public.hq_medals; pt public.hq_punish_types; dn text; did text; uid uuid := auth.uid();
 begin
   if uid is null then return hq_err('unauthorized','Требуется вход через Discord.'); end if;
-  -- Serialize claims per authenticated user to prevent parallel attempts bypassing the limit or double-claiming.
+-- Serialize claims per authenticated user to prevent parallel attempts bypassing the limit or double-claiming.
   perform pg_advisory_xact_lock(hashtextextended(uid::text, 0));
   -- Keep the attempt table bounded without deleting recent lockout evidence.
   delete from hq_attempts
@@ -80,7 +87,7 @@ begin
   where i.user_id = uid and i.provider = 'discord'
   order by i.created_at desc
   limit 1;
-  if coalesce(did, '') !~ '^[0-9]{5,25}$' then
+  if coalesce(did, '') !~ '^[0-9]{17,20}$' then
     insert into hq_attempts(user_id, ok) values (uid, false);
     return hq_err('discord_identity_missing','Не удалось подтвердить Discord ID. Повтори вход через Discord.');
   end if;
@@ -117,7 +124,8 @@ begin
   return jsonb_build_object('ok', true, 'profile_id', pid);
 end $function$;
 
-CREATE OR REPLACE FUNCTION public.hq_code_create (
+
+CREATE OR REPLACE FUNCTION public.hq_code_create_impl (
   p jsonb DEFAULT '{}'::jsonb
 )
   RETURNS jsonb
@@ -125,13 +133,20 @@ CREATE OR REPLACE FUNCTION public.hq_code_create (
   SECURITY DEFINER
   SET search_path TO 'public', 'extensions'
   AS $function$
-declare me public.hq_profiles := public.hq_me(); n int := least(20, greatest(1, coalesce(nullif(p->>'count','')::int, 1))); i int; c text; rk uuid := nullif(p->>'rank_id','')::uuid;
+declare me public.hq_profiles := public.hq_me(); n int; i int; c text; rk uuid;
         rl text := coalesce(nullif(p->>'role',''), 'cadet'); un text := left(btrim(coalesce(p->>'unit','')), 40); nrn text := left(btrim(coalesce(p->>'new_rank_name','')), 60);
-        meds uuid[]; ex timestamptz; mx int := least(1000, greatest(1, coalesce(nullif(p->>'max_uses','')::int, 1))); out jsonb := '[]'::jsonb; pid uuid := nullif(p->>'punish_id','')::uuid;
+        meds uuid[]; ex timestamptz; mx int; out jsonb := '[]'::jsonb; pid uuid;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  n := least(20, greatest(1, coalesce(nullif(p->>'count','')::int, 1)));
+  mx := least(1000, greatest(1, coalesce(nullif(p->>'max_uses','')::int, 1)));
+  rk := nullif(p->>'rank_id','')::uuid;
+  pid := nullif(p->>'punish_id','')::uuid;
   if rl not in ('cadet','soldier','officer','commander','director','admin') then return hq_err('bad_request','Неизвестная роль.'); end if;
+  if rl in ('officer','commander','director','admin') and mx > 1 then
+    return hq_err('privileged_code_single_use','Коды для повышенных ролей могут использоваться только один раз.');
+  end if;
   if nrn <> '' then
     insert into hq_ranks (unit, name, sort) values (un, nrn, coalesce((select max(sort) from hq_ranks where unit = un), 0) + 1) returning id into rk;
   end if;
@@ -153,7 +168,8 @@ begin
   return jsonb_build_object('ok', true, 'codes', out);
 end $function$;
 
-CREATE OR REPLACE FUNCTION public.hq_code_list (
+
+CREATE OR REPLACE FUNCTION public.hq_code_list_impl (
   p jsonb DEFAULT '{}'::jsonb
 )
   RETURNS jsonb
@@ -164,13 +180,20 @@ CREATE OR REPLACE FUNCTION public.hq_code_list (
 declare me public.hq_profiles := public.hq_me(); items jsonb;
 begin
   if auth.uid() is null then return hq_err('unauthorized','Требуется вход.'); end if;
-  if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
-  select coalesce(jsonb_agg(to_jsonb(c) - 'code_hash' order by c.created_at desc), '[]'::jsonb)
+if me.id is null or me.role <> 'director' then return hq_err('forbidden','Только директор.'); end if;
+  -- Do not return invitation secrets (raw code or hash) to the browser after creation.
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', c.id, 'role', c.role, 'unit', c.unit, 'rank_id', c.rank_id,
+    'name_hint', c.name_hint, 'label', c.label, 'uses', c.uses,
+    'max_uses', c.max_uses, 'revoked', c.revoked,
+    'expires_at', c.expires_at, 'created_at', c.created_at
+  ) order by c.created_at desc), '[]'::jsonb)
   into items
   from (select * from hq_codes order by created_at desc limit 500) c;
   perform hq_logw(me.name, 'code_list', '', jsonb_build_object('count', jsonb_array_length(items)));
   return jsonb_build_object('ok', true, 'items', items);
 end $function$;
+
 
 CREATE OR REPLACE FUNCTION public.hq_gen_code()
   RETURNS text
@@ -188,6 +211,15 @@ begin
   end loop;
   return c;
 end $function$;
+
+GRANT EXECUTE ON FUNCTION "public"."hq_gen_code"() TO "service_role";
+
+REVOKE ALL ON FUNCTION "public"."hq_gen_code"() FROM "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."hq_gen_code"() TO "postgres";
+
+REVOKE ALL ON FUNCTION "public"."hq_gen_code"() FROM PUBLIC, "anon", "authenticated";
+
 
 CREATE OR REPLACE FUNCTION public.hq_bootstrap()
   RETURNS text
@@ -210,3 +242,20 @@ begin
           'director', 'Первый директор', now() + interval '7 days', 'SQL');
   return c;
 end $function$;
+
+GRANT EXECUTE ON FUNCTION "public"."hq_bootstrap"() TO "service_role";
+
+REVOKE ALL ON FUNCTION "public"."hq_bootstrap"() FROM "postgres";
+
+GRANT EXECUTE ON FUNCTION "public"."hq_bootstrap"() TO "postgres";
+
+REVOKE ALL ON FUNCTION "public"."hq_bootstrap"() FROM PUBLIC, "anon", "authenticated";
+
+
+
+REVOKE ALL ON FUNCTION public.hq_claim_impl(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.hq_claim_impl(jsonb) TO postgres;
+REVOKE ALL ON FUNCTION public.hq_code_create_impl(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.hq_code_create_impl(jsonb) TO postgres;
+REVOKE ALL ON FUNCTION public.hq_code_list_impl(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.hq_code_list_impl(jsonb) TO postgres;
