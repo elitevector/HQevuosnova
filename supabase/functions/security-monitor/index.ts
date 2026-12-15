@@ -110,7 +110,7 @@ Deno.serve(async (req: Request) => {
       total += value.byteLength;
       if (total > MAX_BODY_BYTES) {
         await reader.cancel();
-        return new Response("Payload too large", { status: 413 });
+        return new Response("Payload too large", { status: 413, headers: corsHeaders(origin) });
       }
       chunks.push(value);
     }
@@ -158,7 +158,7 @@ Deno.serve(async (req: Request) => {
     }
     report = { kind, code, rpc, status };
   } else {
-    return new Response(null, { status: 204 });
+    return new Response(null, { status: 204, headers: corsHeaders(origin) });
   }
 
   const reporterHash = await hashReporter(req);
