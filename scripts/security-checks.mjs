@@ -153,8 +153,10 @@ if (!monitorSource.includes('return new Response(null, { status: 204, headers: c
   fail("Security monitor success and ignored-report responses must include CORS headers");
 }
 
-const ageValidation = recruitSource.match(/const age = typeof s\\.min_age[\\s\\S]{0,180}/)?.[0] ?? "";
-if (!ageValidation.includes(String.raw`/^\\d{1,2}$/`)) {
+const ageStart = recruitSource.indexOf("const age =");
+const ageEnd = recruitSource.indexOf("if (!Number.isInteger(age)", ageStart);
+const ageValidation = ageStart >= 0 && ageEnd > ageStart ? recruitSource.slice(ageStart, ageEnd) : "";
+if (!ageValidation.includes('&& /^\\d{1,2}$/.test(s.min_age)')) {
   fail("Recruit min_age string validation must use a digit regex, not a literal backslash sequence");
 }
 
