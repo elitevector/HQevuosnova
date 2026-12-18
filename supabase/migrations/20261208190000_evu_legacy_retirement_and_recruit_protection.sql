@@ -620,7 +620,14 @@ BEGIN
 
   IF v_job.lease_until <= v_now THEN
     DELETE FROM private.evu_recruit_role_jobs WHERE application_id = p_application_id;
-    RETURN jsonb_build_object('ok', false, 'error', 'lease_expired');
+    IF v_app.status = 'accepted' AND v_app.role_status = 'pending' THEN
+      UPDATE public.applications
+      SET role_status = 'failed',
+          role_error = 'Срок операции выдачи роли истёк. Проверь Discord и повтори попытку.'
+      WHERE id = p_application_id
+      RETURNING * INTO v_app;
+    END IF;
+    RETURN jsonb_build_object('ok', false, 'error', 'lease_expired', 'application', to_jsonb(v_app));
   END IF;
 
   DELETE FROM private.evu_recruit_role_jobs WHERE application_id = p_application_id;
