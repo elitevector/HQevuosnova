@@ -98,6 +98,27 @@ for (const functionName of ["evu_recruit_add_note_atomic", "evu_recruit_set_stat
   }
 }
 
+for (const functionName of ["evu_recruit_role_begin", "evu_recruit_role_finish"]) {
+  const roleMigration = await readFile("supabase/migrations/20261208190000_evu_legacy_retirement_and_recruit_protection.sql", "utf8");
+  const roleSnapshot = await readFile(`supabase/schemas/public/functions/${functionName}.sql`, "utf8");
+  for (const [label, source] of [["migration", roleMigration], ["schema snapshot", roleSnapshot]]) {
+    if (!source.includes(`CREATE OR REPLACE FUNCTION public.${functionName}`) ||
+        !source.includes(`REVOKE ALL ON FUNCTION public.${functionName}`) ||
+        !source.includes(`GRANT EXECUTE ON FUNCTION public.${functionName}`)) {
+      fail(`${label} is missing the secured definition for ${functionName}`);
+    }
+  }
+}
+const roleTable = await readFile("supabase/schemas/private/tables/evu_recruit_role_jobs.sql", "utf8");
+if (!roleTable.includes("ENABLE ROW LEVEL SECURITY") ||
+    !roleTable.includes("REVOKE ALL ON TABLE private.evu_recruit_role_jobs")) {
+  fail("Recruit role lease table must have RLS enabled and all direct grants revoked");
+}
+if (!recruitMigration.includes("role_pending") ||
+    !recruitMigration.includes("interval '90 seconds'")) {
+  fail("Recruit status changes must respect the 90-second role lease");
+}
+
 const clientConfig = await readFile("config.js", "utf8");
 if (/SUPABASE_SERVICE_ROLE_KEY|service_role|DISCORD_BOT_TOKEN|DISCORD_WEBHOOK_URL|discord\.com\/api\/webhooks\//i.test(clientConfig)) {
   fail("Server-side secret marker found in public config.js");
