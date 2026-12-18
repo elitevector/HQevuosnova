@@ -66,6 +66,37 @@ BEGIN
     RAISE EXCEPTION 'invalid rate limit parameters';
   END IF;
 
+  -- Bound table growth under distributed traffic from ever-changing identities.
+  -- Existing keys do not take the global cap lock; only first-seen subjects do.
+  IF NOT EXISTS (
+    SELECT 1 FROM private.evu_recruit_rate_limits
+    WHERE scope = p_scope AND subject_hash = p_subject_hash
+  ) THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('evu-recruit-rate-limit-cap', 0));
+
+    -- Re-check after acquiring the lock because another request may have inserted it.
+    IF NOT EXISTS (
+      SELECT 1 FROM private.evu_recruit_rate_limits
+      WHERE scope = p_scope AND subject_hash = p_subject_hash
+    ) THEN
+      DELETE FROM private.evu_recruit_rate_limits
+      WHERE (scope, subject_hash) IN (
+        SELECT scope, subject_hash
+        FROM private.evu_recruit_rate_limits
+        WHERE last_seen_at < v_now - interval '2 days'
+        ORDER BY last_seen_at
+        LIMIT 5000
+      );
+
+      -- Fail closed for new identities at capacity. Existing rate-limit buckets
+      -- continue to work, so known administrators and active candidates are not
+      -- displaced by an IP spray.
+      IF (SELECT count(*) FROM private.evu_recruit_rate_limits) >= 50000 THEN
+        RETURN false;
+      END IF;
+    END IF;
+  END IF;
+
   INSERT INTO private.evu_recruit_rate_limits (
     scope, subject_hash, window_started_at, hit_count, last_seen_at
   )
