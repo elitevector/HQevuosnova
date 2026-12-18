@@ -1,6 +1,6 @@
 
 
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.120.1";
 
 // deno-lint-ignore no-explicit-any
 type Row = Record<string, any>;
@@ -28,6 +28,11 @@ if (!supabaseUrl || !serviceRoleKey) throw new Error("Required Supabase server e
 const sb = createClient(supabaseUrl, serviceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
+const RESPONSE_HEADERS = {
+  "Cache-Control": "no-store, max-age=0",
+  "Pragma": "no-cache",
+  "X-Content-Type-Options": "nosniff",
+};
 const corsHeaders = (origin: string | null = null) => ({
   ...(origin && allowedOrigins.has(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-api-version",
@@ -35,7 +40,7 @@ const corsHeaders = (origin: string | null = null) => ({
   "Vary": "Origin",
 });
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(), "Content-Type": "application/json" } });
+  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders(), ...RESPONSE_HEADERS, "Content-Type": "application/json" } });
 
 type AuthUser = { id: string; discord_id: string; name: string };
 
@@ -89,9 +94,10 @@ async function notify(kind: "new" | "accepted" | "rejected" | "toggle" | "error"
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
+      redirect: "error",
     });
     if (!response.ok) console.error("Discord webhook returned HTTP", response.status);
-  } catch (e) { console.error("notify failed", e); }
+  } catch (e) { console.error("notify failed", e instanceof Error ? e.name : "unknown"); }
 }
 
 type RoleResult = { ok: boolean; error?: string };
@@ -104,13 +110,14 @@ async function grantRole(discordId: string): Promise<RoleResult> {
   }
   const h = { Authorization: `Bot ${T}` };
   try {
-    const m = await fetch(`${API}/guilds/${G}/members/${discordId}`, { headers: h, signal: AbortSignal.timeout(8000) });
+    const m = await fetch(`${API}/guilds/${G}/members/${discordId}`, { headers: h, signal: AbortSignal.timeout(8000), redirect: "error" });
     if (m.status === 404) return { ok: false, error: "Пользователь не найден на сервере Discord (он должен находиться на сервере)." };
     if (!m.ok) return { ok: false, error: `Не удалось проверить участника (HTTP ${m.status}).` };
     const r = await fetch(`${API}/guilds/${G}/members/${discordId}/roles/${R}`, {
       method: "PUT",
       headers: { ...h, "X-Audit-Log-Reason": "EVU recruitment: application accepted" },
       signal: AbortSignal.timeout(8000),
+      redirect: "error",
     });
     if (r.status === 204) return { ok: true };
     if (r.status === 403) return { ok: false, error: "Нет прав: у бота должно быть право Manage Roles, а его роль — выше выдаваемой." };
@@ -130,12 +137,12 @@ async function checkIntegrations() {
   else {
     const h = { Authorization: `Bot ${T}` };
     try {
-      const me = await fetch(`${API}/users/@me`, { headers: h, signal: AbortSignal.timeout(8000) });
+      const me = await fetch(`${API}/users/@me`, { headers: h, signal: AbortSignal.timeout(8000), redirect: "error" });
       if (!me.ok) out.push({ name: "Discord-бот", ok: false, detail: `Токен отклонён (HTTP ${me.status})` });
       else {
         const bot = await me.json();
         out.push({ name: "Discord-бот", ok: true, detail: `Авторизован как ${bot.username}` });
-        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h, signal: AbortSignal.timeout(8000) }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h, signal: AbortSignal.timeout(8000) })]);
+        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h, signal: AbortSignal.timeout(8000), redirect: "error" }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h, signal: AbortSignal.timeout(8000) })]);
         if (!roles.ok || !bm.ok) out.push({ name: "Роль EVU и иерархия", ok: false, detail: "Бот не состоит на сервере или нет доступа к ролям" });
         else {
           const rl = await roles.json() as { id: string; position: number; name: string }[], mem = await bm.json() as { roles: string[] };
@@ -149,7 +156,7 @@ async function checkIntegrations() {
   if (!W) out.push({ name: "Webhook уведомлений", ok: false, detail: "Webhook URL отсутствует или имеет недопустимый формат" });
   else {
     try {
-      const r = await fetch(W, { signal: AbortSignal.timeout(8000) });
+      const r = await fetch(W, { signal: AbortSignal.timeout(8000), redirect: "error" });
       out.push({ name: "Webhook уведомлений", ok: r.ok, detail: r.ok ? "Webhook доступен" : `HTTP ${r.status}` });
     } catch (_e) { out.push({ name: "Webhook уведомлений", ok: false, detail: "Нет соединения или превышено время ожидания" }); }
   }
@@ -691,10 +698,11 @@ async function handleRequest(req: Request): Promise<Response> {
 
 Deno.serve(async (req) => {
   const origin = req.headers.get("Origin");
-  if (origin && !allowedOrigins.has(origin)) return new Response("Forbidden origin", { status: 403, headers: { "Vary": "Origin" } });
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(origin) });
+  if (origin && !allowedOrigins.has(origin)) return new Response("Forbidden origin", { status: 403, headers: { ...RESPONSE_HEADERS, "Vary": "Origin" } });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsHeaders(origin), ...RESPONSE_HEADERS } });
   const response = await handleRequest(req);
   const headers = new Headers(response.headers);
   for (const [key, value] of Object.entries(corsHeaders(origin))) headers.set(key, value);
+  for (const [key, value] of Object.entries(RESPONSE_HEADERS)) headers.set(key, value);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 });
