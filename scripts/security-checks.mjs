@@ -176,8 +176,10 @@ if (!recruitMigration.includes("role_pending") ||
 }
 
 const monitorSource = await readFile("supabase/functions/security-monitor/index.ts", "utf8");
-if (!monitorSource.includes('return new Response(null, { status: 204, headers: corsHeaders(origin) });')) {
-  fail("Security monitor success and ignored-report responses must include CORS headers");
+const lastMonitorNoContent = monitorSource.slice(monitorSource.lastIndexOf("return new Response(null"));
+if (!lastMonitorNoContent.includes("status: 204") || !lastMonitorNoContent.includes("headers: corsHeaders(origin)") ||
+    monitorSource.includes("return new Response(null, { status: 204 });")) {
+  fail("Every security monitor 204 response must include the matching CORS headers");
 }
 
 const ageStart = recruitSource.indexOf("const age =");
