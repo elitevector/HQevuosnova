@@ -63,6 +63,13 @@ const redirectBlockCount = (recruitSource.match(/redirect:\s*"error"/g) ?? []).l
 if (outboundFetchCount !== redirectBlockCount) {
   fail(`All recruit outbound fetch calls must reject redirects (${redirectBlockCount}/${outboundFetchCount})`);
 }
+const acceptedStatusGuards = (recruitSource.match(/\.eq\("status", "accepted"\)/g) ?? []).length;
+if (acceptedStatusGuards < 2 || !recruitSource.includes("async function removeRole(") ||
+    !recruitSource.includes('method: "DELETE"') ||
+    !recruitSource.includes("role.ok ? await removeRole(app.discord_id)")) {
+  fail("Recruit role assignment must be guarded by accepted status and compensate stale Discord grants");
+}
+
 if (!recruitSource.includes('"Cache-Control": "no-store, max-age=0"') ||
     !recruitSource.includes('"X-Content-Type-Options": "nosniff"')) {
   fail("Recruit API responses must disable caching and MIME sniffing");
