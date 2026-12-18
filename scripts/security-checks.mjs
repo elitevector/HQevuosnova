@@ -91,6 +91,22 @@ if (!recruitMigration.includes(">= 50000") ||
   fail("Recruit rate-limit table must have bounded growth and an indexed cleanup path");
 }
 
+const submitSnapshot = await readFile("supabase/schemas/public/functions/evu_recruit_submit_atomic.sql", "utf8");
+if (!recruitSource.includes('sb.rpc("evu_recruit_submit_atomic"') ||
+    recruitSource.includes('sb.rpc("try_lock"') ||
+    recruitSource.includes('sb.rpc("release_lock"')) {
+  fail("Candidate submissions must use the atomic submit RPC, not a split lock/insert/release sequence");
+}
+if (!recruitMigration.includes("CREATE OR REPLACE FUNCTION public.evu_recruit_submit_atomic") ||
+    !recruitMigration.includes("REVOKE ALL ON FUNCTION public.evu_recruit_submit_atomic") ||
+    !recruitMigration.includes("GRANT EXECUTE ON FUNCTION public.evu_recruit_submit_atomic") ||
+    !submitSnapshot.includes("SECURITY DEFINER") ||
+    !submitSnapshot.includes("FOR SHARE") ||
+    !submitSnapshot.includes("INSERT INTO public.applications") ||
+    !submitSnapshot.includes("INSERT INTO public.admin_log")) {
+  fail("Atomic recruitment submit must protect the lock, settings, application and audit log in one DB transaction");
+}
+
 for (const functionName of ["evu_recruit_add_note_atomic", "evu_recruit_set_status_atomic"]) {
   const snapshot = await readFile(`supabase/schemas/public/functions/${functionName}.sql`, "utf8");
   if (!snapshot.includes("^[0-9]{17,20}$")) {
