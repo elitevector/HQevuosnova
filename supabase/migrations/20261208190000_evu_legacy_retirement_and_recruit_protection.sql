@@ -502,6 +502,154 @@ GRANT EXECUTE ON FUNCTION public.evu_security_report(jsonb,text)
 -- the administrator. Row locks prevent concurrent note/status updates from
 -- overwriting each other; the corresponding admin_log write is transactional.
 
+-- Serialize the external Discord role side effect with a short database lease.
+-- The Edge Function claims the row, performs the Discord request, then commits
+-- the result with the same token. A crashed worker can be retried after expiry.
+CREATE TABLE IF NOT EXISTS private.evu_recruit_role_jobs (
+  application_id uuid PRIMARY KEY REFERENCES public.applications(id) ON DELETE CASCADE,
+  lease_token uuid NOT NULL,
+  lease_until timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE private.evu_recruit_role_jobs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE private.evu_recruit_role_jobs
+  FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE INDEX IF NOT EXISTS evu_recruit_role_jobs_lease_until_idx
+  ON private.evu_recruit_role_jobs (lease_until);
+
+CREATE OR REPLACE FUNCTION public.evu_recruit_role_begin (
+  p_application_id uuid,
+  p_lease_token uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public', 'private'
+AS $function$
+DECLARE
+  v_app public.applications%ROWTYPE;
+  v_now timestamptz := clock_timestamp();
+BEGIN
+  IF p_application_id IS NULL OR p_lease_token IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'bad_request');
+  END IF;
+
+  SELECT * INTO v_app
+  FROM public.applications
+  WHERE id = p_application_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  IF v_app.status IS DISTINCT FROM 'accepted' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'bad_state');
+  END IF;
+
+  DELETE FROM private.evu_recruit_role_jobs
+  WHERE application_id = p_application_id AND lease_until <= v_now;
+
+  IF EXISTS (
+    SELECT 1 FROM private.evu_recruit_role_jobs
+    WHERE application_id = p_application_id AND lease_until > v_now
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'busy');
+  END IF;
+
+  INSERT INTO private.evu_recruit_role_jobs (application_id, lease_token, lease_until, created_at)
+  VALUES (p_application_id, p_lease_token, v_now + interval '90 seconds', v_now);
+
+  UPDATE public.applications
+  SET role_status = 'pending', role_error = ''
+  WHERE id = p_application_id
+  RETURNING * INTO v_app;
+
+  RETURN jsonb_build_object('ok', true, 'lease_until', v_now + interval '90 seconds', 'application_id', v_app.id);
+END
+$function$;
+
+REVOKE ALL ON FUNCTION public.evu_recruit_role_begin(uuid,uuid)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.evu_recruit_role_begin(uuid,uuid)
+  TO service_role;
+
+
+CREATE OR REPLACE FUNCTION public.evu_recruit_role_finish (
+  p_application_id uuid,
+  p_lease_token uuid,
+  p_success boolean,
+  p_error text DEFAULT ''
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public', 'private'
+AS $function$
+DECLARE
+  v_app public.applications%ROWTYPE;
+  v_job private.evu_recruit_role_jobs%ROWTYPE;
+  v_now timestamptz := clock_timestamp();
+  v_error text := left(btrim(coalesce(p_error, '')), 500);
+BEGIN
+  IF p_application_id IS NULL OR p_lease_token IS NULL OR p_success IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'bad_request');
+  END IF;
+
+  SELECT * INTO v_app
+  FROM public.applications
+  WHERE id = p_application_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    DELETE FROM private.evu_recruit_role_jobs WHERE application_id = p_application_id;
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+
+  SELECT * INTO v_job
+  FROM private.evu_recruit_role_jobs
+  WHERE application_id = p_application_id
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_job.lease_token IS DISTINCT FROM p_lease_token THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'lease_lost');
+  END IF;
+
+  IF v_job.lease_until <= v_now THEN
+    DELETE FROM private.evu_recruit_role_jobs WHERE application_id = p_application_id;
+    RETURN jsonb_build_object('ok', false, 'error', 'lease_expired');
+  END IF;
+
+  DELETE FROM private.evu_recruit_role_jobs WHERE application_id = p_application_id;
+
+  IF v_app.status IS DISTINCT FROM 'accepted' THEN
+    UPDATE public.applications
+    SET role_status = 'failed',
+        role_error = 'Заявка изменила статус во время выдачи роли; требуется сверка Discord.'
+    WHERE id = p_application_id
+    RETURNING * INTO v_app;
+    RETURN jsonb_build_object('ok', false, 'error', 'status_changed', 'application', to_jsonb(v_app));
+  END IF;
+
+  UPDATE public.applications
+  SET role_status = CASE WHEN p_success THEN 'granted' ELSE 'failed' END,
+      role_error = CASE WHEN p_success THEN '' ELSE v_error END
+  WHERE id = p_application_id
+  RETURNING * INTO v_app;
+
+  RETURN jsonb_build_object('ok', true, 'application', to_jsonb(v_app));
+END
+$function$;
+
+REVOKE ALL ON FUNCTION public.evu_recruit_role_finish(uuid,uuid,boolean,text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.evu_recruit_role_finish(uuid,uuid,boolean,text)
+  TO service_role;
+
+
 CREATE OR REPLACE FUNCTION public.evu_recruit_add_note_atomic (
   p_application_id uuid,
   p_note text,
@@ -594,6 +742,20 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'error', 'not_found');
   END IF;
+
+  -- Do not let another reviewer reverse/change the decision while the
+  -- external Discord role operation is in flight.
+  IF p_status <> 'accepted' THEN
+    DELETE FROM private.evu_recruit_role_jobs
+    WHERE application_id = p_application_id AND lease_until <= clock_timestamp();
+    IF EXISTS (
+      SELECT 1 FROM private.evu_recruit_role_jobs
+      WHERE application_id = p_application_id AND lease_until > clock_timestamp()
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'role_pending');
+    END IF;
+  END IF;
+
   IF v_app.status IS DISTINCT FROM p_expected_status THEN
     RETURN jsonb_build_object('ok', false, 'error', 'conflict');
   END IF;
