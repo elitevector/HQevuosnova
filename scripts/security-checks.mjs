@@ -119,6 +119,18 @@ for (const functionName of ["evu_recruit_role_begin", "evu_recruit_role_finish"]
   }
 }
 const statusSnapshot = await readFile("supabase/schemas/public/functions/evu_recruit_set_status_atomic.sql", "utf8");
+const statusMigration = recruitMigration.slice(
+  recruitMigration.indexOf("CREATE OR REPLACE FUNCTION public.evu_recruit_set_status_atomic"),
+  recruitMigration.indexOf("$function$;", recruitMigration.indexOf("CREATE OR REPLACE FUNCTION public.evu_recruit_set_status_atomic")) + 11,
+);
+if (!statusSnapshot.includes("SECURITY DEFINER") || !statusMigration.includes("SECURITY DEFINER")) {
+  fail("The status RPC must be SECURITY DEFINER because it accesses the private role-lease table");
+}
+if ((statusSnapshot.match(/IF p_status <> 'accepted' THEN/g) ?? []).length !== 1 ||
+    (statusMigration.match(/IF p_status <> 'accepted' THEN/g) ?? []).length !== 1) {
+  fail("The status RPC must have exactly one active-role-lease guard");
+}
+
 if (!statusSnapshot.includes("role_pending")) {
   fail("Status RPC snapshot must block changes while a role lease is active");
 }
@@ -134,6 +146,11 @@ if (!roleTable.includes("ENABLE ROW LEVEL SECURITY") ||
 if (!recruitMigration.includes("role_pending") ||
     !recruitMigration.includes("interval '90 seconds'")) {
   fail("Recruit status changes must respect the 90-second role lease");
+}
+
+const monitorSource = await readFile("supabase/functions/security-monitor/index.ts", "utf8");
+if (!monitorSource.includes('return new Response(null, { status: 204, headers: corsHeaders(origin) });')) {
+  fail("Security monitor success and ignored-report responses must include CORS headers");
 }
 
 const clientConfig = await readFile("config.js", "utf8");
