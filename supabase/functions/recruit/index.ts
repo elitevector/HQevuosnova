@@ -66,9 +66,21 @@ function webhookUrl(): string {
   if (!raw) return "";
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:" || url.hostname !== "discord.com" || url.search || url.hash ||
+    if (url.protocol !== "https:" || url.hostname !== "discord.com" || url.username || url.password || url.port || url.search || url.hash ||
       !/^\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9._-]+\/?$/.test(url.pathname)) return "";
     return url.toString();
+  } catch { return ""; }
+}
+
+function adminUrl(): string {
+  const raw = env("ADMIN_URL");
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.hostname !== "elitevector.github.io" ||
+        url.username || url.password || url.port || url.search || url.hash ||
+        !url.pathname.startsWith("/HQevuosnova")) return "";
+    return url.origin + url.pathname;
   } catch { return ""; }
 }
 
@@ -78,7 +90,7 @@ async function notify(kind: "new" | "accepted" | "rejected" | "toggle" | "error"
     if (!url) return;
     const { data: s } = await sb.from("settings").select("*").eq("id", 1).single();
     if (!s || s["notify_" + kind] === false) return;
-    const admin = env("ADMIN_URL");
+    const admin = adminUrl();
     const body = {
       username: "EVU Recruitment",
       allowed_mentions: { parse: [] },
@@ -490,7 +502,7 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
       const [total, byStatus, recent, series, logs, st] = await Promise.all([
         sb.from("applications").select("id", { count: "exact", head: true }),
         Promise.all(STATUSES.map((s) => sb.from("applications").select("id", { count: "exact", head: true }).eq("status", s))),
-        sb.from("applications").select("*").order("created_at", { ascending: false }).limit(6),
+        sb.from("applications").select("id,created_at,discord_id,discord_name,roblox,status,role_status,reviewed_by,reviewed_at").order("created_at", { ascending: false }).limit(6),
         sb.from("applications").select("created_at").gte("created_at", since),
         sb.from("admin_log").select("*").order("created_at", { ascending: false }).limit(8),
         sb.from("settings").select("recruitment_open").eq("id", 1).single(),
@@ -505,7 +517,7 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
     }
 
     case "list": {
-      const { data, error } = await sb.from("applications").select("*").order("created_at", { ascending: false }).limit(2000);
+      const { data, error } = await sb.from("applications").select("id,created_at,discord_id,discord_name,roblox,status,role_status,role_error,reviewed_by,reviewed_at,source").order("created_at", { ascending: false }).limit(2000);
       if (error) throw error;
       return { items: data ?? [] };
     }
@@ -640,11 +652,24 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
     }
 
     case "set_settings": {
-      const s: Row = p.settings && typeof p.settings === "object" ? p.settings : {};
+      const s: Row = p.settings && typeof p.settings === "object" && !Array.isArray(p.settings) ? p.settings : {};
       const patch: Row = {};
-      for (const k of S_BOOL) if (k in s) patch[k] = !!s[k];
-      for (const k in S_STR) if (k in s) patch[k] = String(s[k] ?? "").slice(0, S_STR[k]);
-      if ("min_age" in s) patch.min_age = Math.max(0, Math.min(99, parseInt(String(s.min_age), 10) || 0));
+      for (const k of S_BOOL) {
+        if (!(k in s)) continue;
+        if (typeof s[k] !== "boolean") throw new Fail("bad_settings", `Настройка ${k} должна быть boolean.`);
+        patch[k] = s[k];
+      }
+      for (const k in S_STR) {
+        if (!(k in s)) continue;
+        if (typeof s[k] !== "string") throw new Fail("bad_settings", `Настройка ${k} должна быть строкой.`);
+        patch[k] = s[k].slice(0, S_STR[k]);
+      }
+      if ("min_age" in s) {
+        const age = typeof s.min_age === "number" ? s.min_age :
+          (typeof s.min_age === "string" && /^\\d{1,2}$/.test(s.min_age) ? Number(s.min_age) : NaN);
+        if (!Number.isInteger(age) || age < 0 || age > 99) throw new Fail("bad_settings", "Минимальный возраст должен быть целым числом от 0 до 99.");
+        patch.min_age = age;
+      }
       patch.updated_at = new Date().toISOString(); patch.updated_by = me.name;
       const { data: old } = await sb.from("settings").select("recruitment_open").eq("id", 1).single();
       const { data, error } = await sb.from("settings").update(patch).eq("id", 1).select("*").single();
