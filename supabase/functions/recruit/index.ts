@@ -348,19 +348,87 @@ async function getApp(id: unknown): Promise<Row> {
 }
 
 /** Записывает результат выдачи роли в заявку и в журнал. */
+/** Отзывает автоматически выданную роль, если заявка изменила статус во время операции. */
+async function removeRole(discordId: string): Promise<RoleResult> {
+  const T = env("DISCORD_BOT_TOKEN"), G = env("DISCORD_GUILD_ID"), R = env("DISCORD_ROLE_ID");
+  if (!T || !/^\d{17,20}$/.test(G) || !/^\d{17,20}$/.test(R) || !/^\d{17,20}$/.test(discordId)) {
+    return { ok: false, error: "Не заданы корректные Discord-секреты или ID для отзыва роли." };
+  }
+  try {
+    const response = await fetch(`${API}/guilds/${G}/members/${discordId}/roles/${R}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bot ${T}`, "X-Audit-Log-Reason": "EVU recruitment: compensating role removal" },
+      signal: AbortSignal.timeout(8000),
+      redirect: "error",
+    });
+    if (response.status === 204 || response.status === 404) return { ok: true };
+    return { ok: false, error: `Discord не подтвердил отзыв роли (HTTP ${response.status}).` };
+  } catch (_error) {
+    return { ok: false, error: "Не удалось подтвердить отзыв роли через Discord." };
+  }
+}
+
+/** Выдаёт роль только пока заявка остаётся принятой и подтверждает результат в БД. */
 async function applyRole(app: Row, me: Me, action: "role" | "role_retry"): Promise<{ app: Row; role: RoleResult }> {
+  // Mark pending before the external request. The status predicate prevents
+  // granting a role if another administrator has already changed the application.
+  const { data: pending, error: pendingError } = await sb.from("applications")
+    .update({ role_status: "pending", role_error: "" })
+    .eq("id", app.id).eq("status", "accepted")
+    .select("*").maybeSingle();
+  if (pendingError) {
+    console.error("role assignment could not be initialized", pendingError.code || "unknown");
+    throw new Fail("role_state_unavailable", "Не удалось подготовить выдачу роли. Повтори действие позже.", 503);
+  }
+  if (!pending) {
+    throw new Fail("bad_state", "Заявка уже не находится в статусе «Принята». Роль не выдавалась.", 409);
+  }
+
   const role = await grantRole(app.discord_id);
-  const { data } = await sb.from("applications")
+  const { data, error: saveError } = await sb.from("applications")
     .update({ role_status: role.ok ? "granted" : "failed", role_error: role.ok ? "" : (role.error ?? "") })
-    .eq("id", app.id).select("*").single();
-  await log(me, app.id, action, { ok: role.ok, error: role.error ?? null });
+    .eq("id", app.id).eq("status", "accepted")
+    .select("*").maybeSingle();
+
+  if (saveError || !data) {
+    // Discord is outside the database transaction. If the role was added but
+    // the row could not be finalized (including a concurrent status change),
+    // attempt a compensating DELETE instead of reporting a false success.
+    const compensation = role.ok ? await removeRole(app.discord_id) : { ok: true };
+    const detail = saveError
+      ? "Supabase не подтвердил сохранение результата выдачи роли."
+      : "Статус заявки изменился во время выдачи роли.";
+    const message = compensation.ok
+      ? detail + (role.ok ? " Выданная роль отозвана." : "")
+      : detail + " Не удалось подтвердить отзыв роли: " + compensation.error + " Нужна ручная проверка.";
+    const { error: markError } = await sb.from("applications")
+      .update({ role_status: "failed", role_error: message })
+      .eq("id", app.id);
+    await log(me, app.id, action, {
+      ok: false,
+      persisted: false,
+      compensation_ok: compensation.ok,
+      error: message,
+    });
+    await notify("error", {
+      title: "Не удалось подтвердить выдачу роли EVU",
+      description: message,
+      fields: [{ name: "Roblox", value: app.roblox }, { name: "Discord", value: app.discord_name }],
+    }, app.id);
+    return {
+      app: { ...pending, role_status: markError ? "pending" : "failed", role_error: message },
+      role: { ok: false, error: message },
+    };
+  }
+
+  await log(me, app.id, action, { ok: role.ok, error: role.error ?? null, persisted: true });
   if (!role.ok) {
     await notify("error", {
       title: "Не удалось выдать роль EVU", description: role.error,
       fields: [{ name: "Roblox", value: app.roblox }, { name: "Discord", value: app.discord_name }],
     }, app.id);
   }
-  return { app: data ?? app, role };
+  return { app: data, role };
 }
 
 async function setStatus(app: Row, status: string, note: unknown, me: Me): Promise<{ app: Row; role: RoleResult | null }> {
@@ -393,7 +461,7 @@ async function setStatus(app: Row, status: string, note: unknown, me: Me): Promi
   }
   if (status === "accepted" || status === "rejected") {
     const fields = [{ name: "Roblox", value: app.roblox }, { name: "Discord", value: app.discord_name }, { name: "Решил", value: me.name }];
-    if (role) fields.push({ name: "Роль", value: role.ok ? "выдана" : "не выдана" });
+    if (role) fields.push({ name: "Роль", value: (role.ok ? "выдана" : "не подтверждена: " + (role.error || "нужна проверка")).slice(0, 1000) });
     await notify(status, { title: status === "accepted" ? "Заявка принята" : "Заявка отклонена", fields }, app.id);
   }
   return { app: cur, role };
