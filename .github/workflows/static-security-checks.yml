@@ -1,0 +1,35 @@
+name: static-security-checks
+
+on:
+  push:
+    branches: [chtgp]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Static security and type checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Check browser JavaScript, CSP and public configuration
+        run: node scripts/security-checks.mjs
+
+      - name: Type-check Supabase Edge Functions
+        run: deno check supabase/functions/recruit/index.ts supabase/functions/security-monitor/index.ts
