@@ -57,8 +57,23 @@ for (const file of ["supabase/functions/recruit/index.ts", "supabase/functions/s
   }
 }
 
+const recruitSource = await readFile("supabase/functions/recruit/index.ts", "utf8");
+const outboundFetchCount = (recruitSource.match(/\\bfetch\\s*\\(/g) ?? []).length;
+const redirectBlockCount = (recruitSource.match(/redirect:\\s*"error"/g) ?? []).length;
+if (outboundFetchCount !== redirectBlockCount) {
+  fail(`All recruit outbound fetch calls must reject redirects (${redirectBlockCount}/${outboundFetchCount})`);
+}
+if (!recruitSource.includes('"Cache-Control": "no-store, max-age=0"') ||
+    !recruitSource.includes('"X-Content-Type-Options": "nosniff"')) {
+  fail("Recruit API responses must disable caching and MIME sniffing");
+}
+
 const recruitMigration = await readFile("supabase/migrations/20261208190000_evu_legacy_retirement_and_recruit_protection.sql", "utf8");
 for (const functionName of ["evu_recruit_add_note_atomic", "evu_recruit_set_status_atomic"]) {
+  const snapshot = await readFile(`supabase/schemas/public/functions/${functionName}.sql`, "utf8");
+  if (!snapshot.includes("^[0-9]{17,20}$")) {
+    fail(`Schema snapshot has a mismatched Discord ID validator for ${functionName}`);
+  }
   if (!recruitMigration.includes(`CREATE OR REPLACE FUNCTION public.${functionName}`)) {
     fail(`Recruit migration is missing ${functionName}`);
   }
