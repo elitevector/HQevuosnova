@@ -33,6 +33,7 @@
     "public/tables/hq_violations.sql",
     "public/tables/settings.sql",
     "public/tables/submission_locks.sql",
+    "private/tables/evu_recruit_role_jobs.sql",
     "public/functions/evu_admin_cards.sql",
     "public/functions/evu_admin_delete_card.sql",
     "public/functions/evu_admin_logout.sql",
@@ -42,6 +43,11 @@
     "public/functions/evu_admin_set_password.sql",
     "public/functions/evu_assert.sql",
     "public/functions/evu_login.sql",
+    "public/functions/evu_recruit_set_status_atomic.sql",
+    "public/functions/evu_recruit_role_finish.sql",
+    "public/functions/evu_recruit_role_begin.sql",
+    "public/functions/evu_recruit_rate_limit.sql",
+    "public/functions/evu_recruit_add_note_atomic.sql",
     "public/functions/hq_bootstrap.sql",
     "public/functions/hq_catalog_delete.sql",
     "public/functions/hq_catalog_save.sql",
@@ -156,6 +162,12 @@
     "public/tables/hq_settings.sql",
     "public/tables/hq_violations.sql",
     "public/tables/settings.sql",
-    "public/tables/submission_locks.sql"
+    "public/tables/submission_locks.sql",
+    "private/tables/evu_recruit_role_jobs.sql",
+    "public/functions/evu_recruit_add_note_atomic.sql",
+    "public/functions/evu_recruit_rate_limit.sql",
+    "public/functions/evu_recruit_role_begin.sql",
+    "public/functions/evu_recruit_role_finish.sql",
+    "public/functions/evu_recruit_set_status_atomic.sql"
   ]
 }
