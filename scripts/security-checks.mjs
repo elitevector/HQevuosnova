@@ -58,8 +58,8 @@ for (const file of ["supabase/functions/recruit/index.ts", "supabase/functions/s
 }
 
 const recruitSource = await readFile("supabase/functions/recruit/index.ts", "utf8");
-const outboundFetchCount = (recruitSource.match(/\\bfetch\\s*\\(/g) ?? []).length;
-const redirectBlockCount = (recruitSource.match(/redirect:\\s*"error"/g) ?? []).length;
+const outboundFetchCount = (recruitSource.match(/\bfetch\s*\(/g) ?? []).length;
+const redirectBlockCount = (recruitSource.match(/redirect:\s*"error"/g) ?? []).length;
 if (outboundFetchCount !== redirectBlockCount) {
   fail(`All recruit outbound fetch calls must reject redirects (${redirectBlockCount}/${outboundFetchCount})`);
 }
