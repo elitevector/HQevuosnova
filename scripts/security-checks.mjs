@@ -134,6 +134,17 @@ for (const functionName of ["evu_recruit_role_begin", "evu_recruit_role_finish"]
     }
   }
 }
+const roleFinishSnapshot = await readFile("supabase/schemas/public/functions/evu_recruit_role_finish.sql", "utf8");
+const roleFinishMigration = recruitMigration.slice(
+  recruitMigration.indexOf("CREATE OR REPLACE FUNCTION public.evu_recruit_role_finish"),
+  recruitMigration.indexOf("$function$;", recruitMigration.indexOf("CREATE OR REPLACE FUNCTION public.evu_recruit_role_finish")) + 11,
+);
+if (!roleFinishSnapshot.includes("role_status = 'failed'") ||
+    !roleFinishMigration.includes("role_status = 'failed'") ||
+    !roleFinishMigration.includes("'lease_expired', 'application'")) {
+  fail("An expired Discord role lease must clear the pending state and return the updated application");
+}
+
 const statusSnapshot = await readFile("supabase/schemas/public/functions/evu_recruit_set_status_atomic.sql", "utf8");
 const statusMigration = recruitMigration.slice(
   recruitMigration.indexOf("CREATE OR REPLACE FUNCTION public.evu_recruit_set_status_atomic"),
