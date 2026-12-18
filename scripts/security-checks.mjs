@@ -69,6 +69,12 @@ if (!recruitSource.includes('"Cache-Control": "no-store, max-age=0"') ||
 }
 
 const recruitMigration = await readFile("supabase/migrations/20261208190000_evu_legacy_retirement_and_recruit_protection.sql", "utf8");
+if (!recruitMigration.includes(">= 50000") ||
+    !recruitMigration.includes("LIMIT 5000") ||
+    !recruitMigration.includes("evu_recruit_rate_limits_last_seen_idx")) {
+  fail("Recruit rate-limit table must have bounded growth and an indexed cleanup path");
+}
+
 for (const functionName of ["evu_recruit_add_note_atomic", "evu_recruit_set_status_atomic"]) {
   const snapshot = await readFile(`supabase/schemas/public/functions/${functionName}.sql`, "utf8");
   if (!snapshot.includes("^[0-9]{17,20}$")) {
