@@ -71,6 +71,14 @@ if (!recruitSource.includes('sb.rpc("evu_recruit_role_begin"') ||
   fail("Recruit role assignment must use database leases and compensate stale Discord grants");
 }
 
+if (!recruitSource.includes('url.hostname !== "elitevector.github.io"') ||
+    !recruitSource.includes("url.username || url.password || url.port") ||
+    !recruitSource.includes('typeof s[k] !== "boolean"') ||
+    !recruitSource.includes('typeof s[k] !== "string"') ||
+    !recruitSource.includes('select("id,created_at,discord_id,discord_name,roblox,status,role_status,role_error,reviewed_by,reviewed_at,source")')) {
+  fail("Recruit admin URLs, settings types or bulk response projection are not hardened");
+}
+
 if (!recruitSource.includes('"Cache-Control": "no-store, max-age=0"') ||
     !recruitSource.includes('"X-Content-Type-Options": "nosniff"')) {
   fail("Recruit API responses must disable caching and MIME sniffing");
