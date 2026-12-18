@@ -63,11 +63,12 @@ const redirectBlockCount = (recruitSource.match(/redirect:\s*"error"/g) ?? []).l
 if (outboundFetchCount !== redirectBlockCount) {
   fail(`All recruit outbound fetch calls must reject redirects (${redirectBlockCount}/${outboundFetchCount})`);
 }
-const acceptedStatusGuards = (recruitSource.match(/\.eq\("status", "accepted"\)/g) ?? []).length;
-if (acceptedStatusGuards < 2 || !recruitSource.includes("async function removeRole(") ||
+if (!recruitSource.includes('sb.rpc("evu_recruit_role_begin"') ||
+    !recruitSource.includes('sb.rpc("evu_recruit_role_finish"') ||
+    !recruitSource.includes("async function removeRole(") ||
     !recruitSource.includes('method: "DELETE"') ||
     !recruitSource.includes("role.ok ? await removeRole(app.discord_id)")) {
-  fail("Recruit role assignment must be guarded by accepted status and compensate stale Discord grants");
+  fail("Recruit role assignment must use database leases and compensate stale Discord grants");
 }
 
 if (!recruitSource.includes('"Cache-Control": "no-store, max-age=0"') ||
@@ -108,6 +109,14 @@ for (const functionName of ["evu_recruit_role_begin", "evu_recruit_role_finish"]
       fail(`${label} is missing the secured definition for ${functionName}`);
     }
   }
+}
+const statusSnapshot = await readFile("supabase/schemas/public/functions/evu_recruit_set_status_atomic.sql", "utf8");
+if (!statusSnapshot.includes("role_pending")) {
+  fail("Status RPC snapshot must block changes while a role lease is active");
+}
+if (!recruitMigration.includes("CREATE TABLE IF NOT EXISTS private.evu_recruit_role_jobs") ||
+    !recruitMigration.includes("REVOKE ALL ON TABLE private.evu_recruit_role_jobs")) {
+  fail("Recruit role lease table must exist in the deployment migration with all direct access revoked");
 }
 const roleTable = await readFile("supabase/schemas/private/tables/evu_recruit_role_jobs.sql", "utf8");
 if (!roleTable.includes("ENABLE ROW LEVEL SECURITY") ||
