@@ -666,7 +666,7 @@ async function run(act: string, p: Row, me: Me): Promise<Row> {
       }
       if ("min_age" in s) {
         const age = typeof s.min_age === "number" ? s.min_age :
-          (typeof s.min_age === "string" && /^\\d{1,2}$/.test(s.min_age) ? Number(s.min_age) : NaN);
+          (typeof s.min_age === "string" && /^\d{1,2}$/.test(s.min_age) ? Number(s.min_age) : NaN);
         if (!Number.isInteger(age) || age < 0 || age > 99) throw new Fail("bad_settings", "Минимальный возраст должен быть целым числом от 0 до 99.");
         patch.min_age = age;
       }
