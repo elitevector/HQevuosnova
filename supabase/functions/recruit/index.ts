@@ -401,9 +401,9 @@ async function applyRole(app: Row, me: Me, action: "role" | "role_retry"): Promi
     const message = compensation.ok
       ? detail + (role.ok ? " Выданная роль отозвана." : "")
       : detail + " Не удалось подтвердить отзыв роли: " + compensation.error + " Нужна ручная проверка.";
-    const { error: markError } = await sb.from("applications")
+    const { data: marked, error: markError } = await sb.from("applications")
       .update({ role_status: "failed", role_error: message })
-      .eq("id", app.id);
+      .eq("id", app.id).select("id").maybeSingle();
     await log(me, app.id, action, {
       ok: false,
       persisted: false,
@@ -416,7 +416,7 @@ async function applyRole(app: Row, me: Me, action: "role" | "role_retry"): Promi
       fields: [{ name: "Roblox", value: app.roblox }, { name: "Discord", value: app.discord_name }],
     }, app.id);
     return {
-      app: { ...pending, role_status: markError ? "pending" : "failed", role_error: message },
+      app: { ...pending, role_status: markError || !marked ? "pending" : "failed", role_error: message },
       role: { ok: false, error: message },
     };
   }
