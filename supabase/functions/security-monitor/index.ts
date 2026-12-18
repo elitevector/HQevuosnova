@@ -171,5 +171,5 @@ Deno.serve(async (req: Request) => {
     return new Response(JSON.stringify({ ok: false }), { status: 503, headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" } });
   }
 
-  return new Response(null, { status: 204 });
+  return new Response(null, { status: 204, headers: corsHeaders(origin) });
 });
