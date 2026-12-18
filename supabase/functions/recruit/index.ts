@@ -248,25 +248,39 @@ async function candidate(u: AuthUser, body: Row): Promise<Response> {
     const { errors, clean } = validate(body.answers, st.min_age, u.name);
     if (Object.keys(errors).length) return json({ error: "validation", message: "Проверьте поля анкеты.", errors }, 422);
 
-    // Атомарное занятие слота: защита от гонок и повторной подачи в течение 14 дней (по Discord ID).
-    const { data: until, error: le } = await sb.rpc("try_lock", { p_discord: u.discord_id, p_days: 14 });
-    if (le) throw le;
-    if (!until) return json({ error: "locked", message: "Повторная подача пока недоступна.", locked_until: lockedUntil }, 429);
-
-    const { data: app, error: ie } = await sb.from("applications").insert({
-      discord_id: u.discord_id, discord_name: u.name, roblox: clean.q1, answers: clean, source: "web",
-    }).select("id").single();
-    if (ie || !app) {
-      await sb.rpc("release_lock", { p_discord: u.discord_id }); // не блокируем кандидата из-за нашей ошибки
-      const errorCode = /^[A-Z0-9]{5,8}$/.test(String(ie?.code ?? "")) ? String(ie.code) : "DB_WRITE_FAILED";
-      await sb.from("admin_log").insert({ action: "notify_error", admin_name: "system", details: { stage: "submit", error_code: errorCode } });
+    // Лимит, заявка, указатель последней заявки и журнал сохраняются одной транзакцией.
+    const { data: submitted, error: submitError } = await sb.rpc("evu_recruit_submit_atomic", {
+      p_discord_id: u.discord_id,
+      p_discord_name: u.name,
+      p_roblox: clean.q1,
+      p_answers: clean,
+    });
+    if (submitError) {
+      const errorCode = /^[A-Z0-9]{5,8}$/.test(String(submitError.code ?? "")) ? String(submitError.code) : "DB_SUBMIT_FAILED";
+      await sb.from("admin_log").insert({ action: "notify_error", admin_name: "system", details: { stage: "submit_atomic", error_code: errorCode } });
       await notify("error", { title: "Ошибка обработки заявки", description: "База данных отклонила сохранение. Код: " + errorCode });
       return json({ error: "server", message: "Не удалось сохранить заявку. Попробуйте ещё раз." }, 500);
     }
-    await sb.from("submission_locks").update({ last_application: app.id }).eq("discord_id", u.discord_id);
-    await sb.from("admin_log").insert({ action: "submit", application_id: app.id, admin_name: "candidate", admin_discord_id: u.discord_id, details: {} });
-    await notify("new", { title: "Новая заявка в EVU", fields: [{ name: "Roblox", value: clean.q1 }, { name: "Discord", value: u.name }, { name: "ID заявки", value: app.id.slice(0, 8) }] }, app.id);
-    return json({ ok: true, id: app.id, locked_until: until });
+    if (!submitted?.ok) {
+      if (submitted?.error === "locked") {
+        return json({ error: "locked", message: "Повторная подача пока недоступна.", locked_until: submitted.locked_until ?? lockedUntil }, 429);
+      }
+      if (submitted?.error === "closed") {
+        return json({ error: "closed", message: st.closed_message }, 403);
+      }
+      if (submitted?.error === "min_age") {
+        const requiredAge = Number.isInteger(submitted.min_age) ? submitted.min_age : st.min_age;
+        return json({ error: "validation", message: "Минимальный возраст для подачи изменился. Проверь ответ о возрасте.", errors: { q3: `Минимальный возраст для подачи: ${requiredAge}.` } }, 422);
+      }
+      return json({ error: "bad_request", message: "Сервер отклонил данные заявки." }, 422);
+    }
+    const appId = String(submitted.id ?? "");
+    if (!UUID.test(appId)) {
+      console.error("atomic recruitment submit returned an invalid application id");
+      return json({ error: "server", message: "Заявка сохранена, но сервер вернул некорректный идентификатор. Обратитесь к администрации." }, 500);
+    }
+    await notify("new", { title: "Новая заявка в EVU", fields: [{ name: "Roblox", value: clean.q1 }, { name: "Discord", value: u.name }, { name: "ID заявки", value: appId.slice(0, 8) }] }, appId);
+    return json({ ok: true, id: appId, locked_until: submitted.locked_until });
 }
 
 // ==================== АДМИНИСТРАТОР ====================
