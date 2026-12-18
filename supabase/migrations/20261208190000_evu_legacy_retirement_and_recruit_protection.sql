@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS private.evu_recruit_rate_limits (
 ALTER TABLE private.evu_recruit_rate_limits ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE private.evu_recruit_rate_limits FROM PUBLIC, anon, authenticated, service_role;
 
+CREATE INDEX IF NOT EXISTS evu_recruit_rate_limits_last_seen_idx
+  ON private.evu_recruit_rate_limits (last_seen_at);
+
 CREATE OR REPLACE FUNCTION public.evu_recruit_rate_limit(
   p_scope text,
   p_subject_hash text,
