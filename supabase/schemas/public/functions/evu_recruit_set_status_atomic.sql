@@ -9,6 +9,7 @@ CREATE OR REPLACE FUNCTION public.evu_recruit_set_status_atomic (
 )
 RETURNS jsonb
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path TO 'pg_catalog', 'public'
 AS $function$
 DECLARE
@@ -34,19 +35,6 @@ BEGIN
 
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'error', 'not_found');
-  END IF;
-
-  -- Do not let another reviewer reverse/change the decision while the
-  -- external Discord role operation is in flight.
-  IF p_status <> 'accepted' THEN
-    DELETE FROM private.evu_recruit_role_jobs
-    WHERE application_id = p_application_id AND lease_until <= clock_timestamp();
-    IF EXISTS (
-      SELECT 1 FROM private.evu_recruit_role_jobs
-      WHERE application_id = p_application_id AND lease_until > clock_timestamp()
-    ) THEN
-      RETURN jsonb_build_object('ok', false, 'error', 'role_pending');
-    END IF;
   END IF;
 
   -- Do not let another reviewer reverse/change the decision while the
