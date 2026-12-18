@@ -143,7 +143,7 @@ async function checkIntegrations() {
       else {
         const bot = await me.json();
         out.push({ name: "Discord-бот", ok: true, detail: `Авторизован как ${bot.username}` });
-        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h, signal: AbortSignal.timeout(8000), redirect: "error" }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h, signal: AbortSignal.timeout(8000) })]);
+        const [roles, bm] = await Promise.all([fetch(`${API}/guilds/${G}/roles`, { headers: h, signal: AbortSignal.timeout(8000), redirect: "error" }), fetch(`${API}/guilds/${G}/members/${bot.id}`, { headers: h, signal: AbortSignal.timeout(8000), redirect: "error" })]);
         if (!roles.ok || !bm.ok) out.push({ name: "Роль EVU и иерархия", ok: false, detail: "Бот не состоит на сервере или нет доступа к ролям" });
         else {
           const rl = await roles.json() as { id: string; position: number; name: string }[], mem = await bm.json() as { roles: string[] };
