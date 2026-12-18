@@ -153,6 +153,11 @@ if (!monitorSource.includes('return new Response(null, { status: 204, headers: c
   fail("Security monitor success and ignored-report responses must include CORS headers");
 }
 
+const ageValidation = recruitSource.match(/const age = typeof s\\.min_age[\\s\\S]{0,180}/)?.[0] ?? "";
+if (!ageValidation.includes(String.raw`/^\\d{1,2}$/`)) {
+  fail("Recruit min_age string validation must use a digit regex, not a literal backslash sequence");
+}
+
 const clientConfig = await readFile("config.js", "utf8");
 if (/SUPABASE_SERVICE_ROLE_KEY|service_role|DISCORD_BOT_TOKEN|DISCORD_WEBHOOK_URL|discord\.com\/api\/webhooks\//i.test(clientConfig)) {
   fail("Server-side secret marker found in public config.js");
