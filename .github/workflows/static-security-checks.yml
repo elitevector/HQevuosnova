@@ -2,7 +2,7 @@ name: static-security-checks
 
 on:
   push:
-    branches: [chtgp]
+    branches: [chtgp, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
