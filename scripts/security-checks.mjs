@@ -1,0 +1,66 @@
+import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+
+const jsFiles = [
+  "config.js", "hq.js", "app.js", "admin.js",
+  "editor.js", "landing.js", "guard.js", "texts.js",
+];
+
+function fail(message) {
+  console.error(`FAIL: ${message}`);
+  process.exitCode = 1;
+}
+
+for (const file of jsFiles) {
+  const result = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
+  if (result.status !== 0) {
+    fail(`JavaScript syntax: ${file}\n${result.stderr || result.stdout}`);
+  } else {
+    console.log(`OK: JavaScript syntax: ${file}`);
+  }
+}
+
+const forbiddenSinks = [
+  [/\binnerHTML\s*=|\bouterHTML\s*=|\binsertAdjacentHTML\s*\(/, "HTML injection sink"],
+  [/\bdocument\.write\s*\(/, "document.write"],
+  [/\beval\s*\(/, "eval"],
+  [/\bnew\s+Function\s*\(/, "Function constructor"],
+];
+
+for (const file of jsFiles) {
+  const source = await readFile(file, "utf8");
+  for (const [pattern, label] of forbiddenSinks) {
+    if (pattern.test(source)) fail(`${label} found in ${file}`);
+  }
+}
+
+for (const file of ["index.html", "app.html", "admin.html", "editor.html"]) {
+  const html = await readFile(file, "utf8");
+  const csp = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/i)?.[1] ?? "";
+  if (!csp.includes("default-src 'none'") || !csp.includes("script-src 'self'") || csp.includes("unsafe-inline")) {
+    fail(`CSP policy missing or weakened in ${file}`);
+  }
+}
+
+const config = await readFile("supabase/config.toml", "utf8");
+if (!/\[functions\.recruit\][\s\S]*?verify_jwt\s*=\s*true/.test(config)) {
+  fail("recruit must keep gateway JWT verification enabled");
+}
+if (!/\[functions\.security-monitor\][\s\S]*?verify_jwt\s*=\s*false/.test(config)) {
+  fail("security-monitor must allow unauthenticated browser reports and validate them internally");
+}
+
+for (const file of ["supabase/functions/recruit/index.ts", "supabase/functions/security-monitor/index.ts"]) {
+  const source = await readFile(file, "utf8");
+  if (!/npm:@supabase\/supabase-js@\d+\.\d+\.\d+/.test(source)) {
+    fail(`Supabase JS dependency must be pinned to an exact version in ${file}`);
+  }
+}
+
+const clientConfig = await readFile("config.js", "utf8");
+if (/SUPABASE_SERVICE_ROLE_KEY|service_role|DISCORD_BOT_TOKEN|DISCORD_WEBHOOK_URL|discord\.com\/api\/webhooks\//i.test(clientConfig)) {
+  fail("Server-side secret marker found in public config.js");
+}
+
+if (process.exitCode) process.exit(process.exitCode);
+console.log("All repository static security checks passed.");
