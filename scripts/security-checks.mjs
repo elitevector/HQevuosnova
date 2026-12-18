@@ -57,6 +57,19 @@ for (const file of ["supabase/functions/recruit/index.ts", "supabase/functions/s
   }
 }
 
+const recruitMigration = await readFile("supabase/migrations/20261208190000_evu_legacy_retirement_and_recruit_protection.sql", "utf8");
+for (const functionName of ["evu_recruit_add_note_atomic", "evu_recruit_set_status_atomic"]) {
+  if (!recruitMigration.includes(`CREATE OR REPLACE FUNCTION public.${functionName}`)) {
+    fail(`Recruit migration is missing ${functionName}`);
+  }
+  if (!recruitMigration.includes(`REVOKE ALL ON FUNCTION public.${functionName}`)) {
+    fail(`Recruit migration must revoke public/client execution for ${functionName}`);
+  }
+  if (!recruitMigration.includes(`GRANT EXECUTE ON FUNCTION public.${functionName}`)) {
+    fail(`Recruit migration must grant service-role execution for ${functionName}`);
+  }
+}
+
 const clientConfig = await readFile("config.js", "utf8");
 if (/SUPABASE_SERVICE_ROLE_KEY|service_role|DISCORD_BOT_TOKEN|DISCORD_WEBHOOK_URL|discord\.com\/api\/webhooks\//i.test(clientConfig)) {
   fail("Server-side secret marker found in public config.js");
