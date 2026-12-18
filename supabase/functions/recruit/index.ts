@@ -53,7 +53,8 @@ async function authUser(req: Request): Promise<AuthUser | null> {
   const u = data.user, m = u.user_metadata ?? {};
   const idn = (u.identities ?? []).find((i) => i.provider === "discord");
   // Never fall back to user_metadata: users can edit it themselves.
-  const discord_id = String(idn?.provider_id ?? idn?.identity_data?.provider_id ?? idn?.identity_data?.sub ?? "");
+  const identityData = idn?.identity_data as Record<string, unknown> | undefined;
+  const discord_id = String(identityData?.provider_id ?? identityData?.sub ?? "");
   if (!/^\d{17,20}$/.test(discord_id)) return null;
   const name = String(m.custom_claims?.global_name ?? m.full_name ?? m.name ?? m.user_name ?? "Discord user").slice(0, 80);
   return { id: u.id, discord_id, name };
