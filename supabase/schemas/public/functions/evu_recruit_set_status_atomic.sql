@@ -35,6 +35,33 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'error', 'not_found');
   END IF;
+
+  -- Do not let another reviewer reverse/change the decision while the
+  -- external Discord role operation is in flight.
+  IF p_status <> 'accepted' THEN
+    DELETE FROM private.evu_recruit_role_jobs
+    WHERE application_id = p_application_id AND lease_until <= clock_timestamp();
+    IF EXISTS (
+      SELECT 1 FROM private.evu_recruit_role_jobs
+      WHERE application_id = p_application_id AND lease_until > clock_timestamp()
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'role_pending');
+    END IF;
+  END IF;
+
+  -- Do not let another reviewer reverse/change the decision while the
+  -- external Discord role operation is in flight.
+  IF p_status <> 'accepted' THEN
+    DELETE FROM private.evu_recruit_role_jobs
+    WHERE application_id = p_application_id AND lease_until <= clock_timestamp();
+    IF EXISTS (
+      SELECT 1 FROM private.evu_recruit_role_jobs
+      WHERE application_id = p_application_id AND lease_until > clock_timestamp()
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'role_pending');
+    END IF;
+  END IF;
+
   IF v_app.status IS DISTINCT FROM p_expected_status THEN
     RETURN jsonb_build_object('ok', false, 'error', 'conflict');
   END IF;
@@ -66,8 +93,3 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'application', to_jsonb(v_app));
 END
 $function$;
-
-REVOKE ALL ON FUNCTION public.evu_recruit_set_status_atomic(uuid,text,text,text,text,text,timestamptz)
-  FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.evu_recruit_set_status_atomic(uuid,text,text,text,text,text,timestamptz)
-  TO service_role;
